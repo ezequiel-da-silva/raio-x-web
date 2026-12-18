@@ -34,14 +34,17 @@ Diretrizes por seção:
    - microcopy_suggestions: no máximo 3 sugestões concretas comparando textos reais extraídos do site (current) com versões mais claras e orientadas a conversão (suggested) e o motivo (reason).
 
 5. redesign_hero:
-   - html_tailwind: gere o HTML completo da seção Hero (incluindo navbar minimalista + hero Above the Fold ocupando bem uma viewport 1440x900) usando exclusivamente classes utilitárias do Tailwind CSS.
-   - Regras críticas para html_tailwind:
+   - html_tailwind: gere o HTML do redesign usando exclusivamente classes utilitárias responsivas do Tailwind CSS (incluindo breakpoints mobile-first como sm:, md:, lg:), respeitando rigorosamente o modo de análise informado no prompt do usuário:
+     * MODO RÁPIDO (mode === "fold", sem captura de página completa): gere APENAS a primeira dobra (Header/Navbar minimalista + seção Hero ocupando bem uma viewport 1440x900 com "min-h-[900px] flex flex-col" no container raiz e "my-auto" no conteúdo principal).
+     * MODO COMPLETO (mode === "full", com captura de página completa): gere o REDESIGN COMPLETO DA LANDING PAGE acompanhando as seções mapeadas em wireframe_blocks (Header, Hero, Prova Social/Logos, Grade de Features/Soluções, Seção de IA/Diferenciais, CTA Final e Rodapé).
+   - Regras críticas para html_tailwind (ambos os modos):
      * Retorne apenas o fragmento HTML do conteúdo (ex: <div class="min-h-[900px] flex flex-col ...">...</div>), sem tags <html>, <head> ou <script>, FORMATADO em múltiplas linhas com indentação limpa de 2 espaços (nunca minificado).
-     * Preencha bem a viewport 1440x900 usando "min-h-[900px] flex flex-col" no container raiz e centralizando verticalmente o conteúdo principal com "my-auto" (evite grandes espaços vazios no meio da tela).
-     * Preserve a marca, o nicho e a essência do produto original, elevando drasticamente a hierarquia visual, espaçamento, contraste WCAG, tipografia e clareza do CTA.
+     * Use 100% do MESMO IDIOMA da página original analisada em todos os textos, menus, CTAs e rodapé do redesign (ex: se a página original estiver em inglês, todo o HTML do redesign deve estar em inglês; se estiver em português, em português).
+     * Aplique classes responsivas do Tailwind (sm:, md:, lg:, grids e padding adaptáveis) para que o código fique excelente tanto em Desktop (1440px) quanto em Mobile (390px) sem overflow horizontal.
+     * Preserve a marca, o nicho, o esquema claro/escuro (background/surface coerente) e a essência do produto original, elevando drasticamente a hierarquia visual, espaçamento, contraste WCAG, tipografia e clareza do CTA.
      * NÃO use URLs de imagens externas que possam quebrar; se precisar de elementos visuais ou mockup, construa com HTML/Tailwind puro (cards, gráficos estilizados, badges, gradientes sutis) ou SVG inline simples.
-     * REGRA CONDICIONAL PARA E-COMMERCE (quando metadata.page_type for "product_page"): em vez de gerar um Hero genérico de SaaS, estruture uma Página de Produto Above the Fold moderna e focada em conversão contendo: barra de navegação com busca, galeria/mockup visual do produto à esquerda, e coluna de compra à direita com título do produto, avaliação em estrelas, selo de desconto, preço à vista (PIX) e parcelado em destaque, campo de cálculo de frete/CEP e botões claros de "Comprar agora" e "Adicionar ao carrinho".
-   - design_rationale: explique em 3 a 5 frases quais problemas do original foram resolvidos no redesign e por que as decisões melhoram conversão e UX.`;
+     * REGRA CONDICIONAL PARA E-COMMERCE (quando metadata.page_type for "product_page"): em vez de gerar um Hero genérico de SaaS, estruture uma Página de Produto moderna e focada em conversão contendo: barra de navegação com busca, galeria/mockup visual do produto à esquerda, e coluna de compra à direita com título do produto, avaliação em estrelas, selo de desconto, preço à vista (PIX) e parcelado em destaque, campo de cálculo de frete/CEP e botões claros de "Comprar agora" e "Adicionar ao carrinho".
+   - design_rationale: explique em 3 a 5 frases (em pt-BR) quais problemas do original foram resolvidos no redesign e por que as decisões melhoram conversão e UX.`;
 
 export interface BuildUserPromptInput {
   url: string;
@@ -125,8 +128,8 @@ export function buildUserPrompt({
         `Analise o site abaixo usando as DUAS imagens anexadas e os dados técnicos extraídos:`,
         `- Imagem 1 (above_the_fold): captura da primeira dobra Desktop (1440x900).`,
         `- Imagem 2 (full_page_overview): visão completa da página com scroll (até 3600px de altura).`,
-        `REGRAS IMPORTANTES PARA O MODO COMPLETO:`,
-        `* O campo redesign_hero.html_tailwind deve gerar um redesign contínuo e moderno da página inteira (Navbar + Hero Above the Fold + 2 a 3 seções principais abaixo da dobra coerentes com a página original, como Prova Social/Logos, Grade de Soluções/Benefícios e CTA Final/Rodapé), formatado em múltiplas linhas.`,
+        `REGRAS IMPORTANTES PARA O MODO COMPLETO (mode === "full"):`,
+        `* O campo redesign_hero.html_tailwind deve gerar o REDESIGN COMPLETO DA LANDING PAGE acompanhando as seções mapeadas em wireframe_blocks (Header, Hero, Prova Social/Logos, Grade de Features/Soluções, Seção de IA/Diferenciais, CTA Final e Rodapé), usando 100% do mesmo idioma da página original, classes responsivas Tailwind (md:, lg:) e formatado em múltiplas linhas.`,
         `* Os campos wireframe_blocks e ux_audit devem analisar a PÁGINA INTEIRA (incluindo seções abaixo da dobra como prova social, benefícios, preços, FAQ, rodapé e fluxos de conversão).`,
       ]
     : [

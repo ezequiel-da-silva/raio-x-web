@@ -1,23 +1,35 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MoveHorizontal } from "lucide-react";
+import { Monitor, MoveHorizontal, Smartphone } from "lucide-react";
 
 interface BeforeAfterSliderProps {
   originalScreenshotBase64: string;
   fullPageScreenshotBase64?: string | null;
   originalScreenshotMimeType?: string;
+  surfaceColor?: string;
   redesignHtmlTailwind: string;
 }
 
 const VIRTUAL_WIDTH = 1440;
 const HERO_VIRTUAL_HEIGHT = 900;
 const FULL_VIRTUAL_HEIGHT = 3000;
+const MOBILE_WIDTH = 390;
+
+function sanitizeCssColor(color?: string): string {
+  if (!color) return "#08090A";
+  const trimmed = color.trim();
+  if (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(trimmed)) {
+    return trimmed;
+  }
+  return "#08090A";
+}
 
 export function BeforeAfterSlider({
   originalScreenshotBase64,
   fullPageScreenshotBase64,
   originalScreenshotMimeType = "image/jpeg",
+  surfaceColor,
   redesignHtmlTailwind,
 }: BeforeAfterSliderProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -25,14 +37,14 @@ export function BeforeAfterSlider({
   const [position, setPosition] = useState(50);
   const [isDragging, setIsDragging] = useState(false);
   const [scale, setScale] = useState(1);
-  const [compareMode, setCompareMode] = useState<"hero" | "scroll">(
-    fullPageScreenshotBase64 ? "scroll" : "hero"
-  );
+  const [deviceView, setDeviceView] = useState<"desktop" | "mobile">("desktop");
 
-  const isScrollMode = compareMode === "scroll" && Boolean(fullPageScreenshotBase64);
+  const isScrollMode = Boolean(fullPageScreenshotBase64);
   const virtualHeight = isScrollMode ? FULL_VIRTUAL_HEIGHT : HERO_VIRTUAL_HEIGHT;
+  const safeSurface = sanitizeCssColor(surfaceColor);
 
   useEffect(() => {
+    if (deviceView !== "desktop") return;
     const el = containerRef.current;
     if (!el) return;
 
@@ -48,9 +60,9 @@ export function BeforeAfterSlider({
     const observer = new ResizeObserver(updateScale);
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [deviceView]);
 
-  const iframeSrcDoc = useMemo(() => {
+  const desktopIframeSrcDoc = useMemo(() => {
     return `<!DOCTYPE html>
 <html lang="pt-BR">
   <head>
@@ -61,6 +73,7 @@ export function BeforeAfterSlider({
       html, body {
         margin: 0;
         padding: 0;
+        background-color: ${safeSurface};
         width: ${VIRTUAL_WIDTH}px;
         min-height: ${virtualHeight}px;
         overflow-x: hidden;
@@ -71,7 +84,31 @@ export function BeforeAfterSlider({
     ${redesignHtmlTailwind}
   </body>
 </html>`;
-  }, [redesignHtmlTailwind, virtualHeight]);
+  }, [redesignHtmlTailwind, safeSurface, virtualHeight]);
+
+  const mobileIframeSrcDoc = useMemo(() => {
+    return `<!DOCTYPE html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=${MOBILE_WIDTH}, initial-scale=1.0" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        background-color: ${safeSurface};
+        width: 100%;
+        min-height: 100%;
+        overflow-x: hidden;
+      }
+    </style>
+  </head>
+  <body>
+    ${redesignHtmlTailwind}
+  </body>
+</html>`;
+  }, [redesignHtmlTailwind, safeSurface]);
 
   const updatePositionFromClientX = useCallback((clientX: number) => {
     const rect = containerRef.current?.getBoundingClientRect();
@@ -108,13 +145,6 @@ export function BeforeAfterSlider({
     [isDragging]
   );
 
-  const handleModeSwitch = (nextMode: "hero" | "scroll") => {
-    setCompareMode(nextMode);
-    if (scrollFrameRef.current) {
-      scrollFrameRef.current.scrollTop = 0;
-    }
-  };
-
   const scaledHeightPx = Math.round(virtualHeight * scale);
   const activeOriginalSrc =
     isScrollMode && fullPageScreenshotBase64
@@ -123,44 +153,57 @@ export function BeforeAfterSlider({
 
   return (
     <div className="space-y-2.5">
-      {/* Barra superior externa com rótulos + seletor Hero vs Página com Scroll */}
+      {/* Barra superior externa com rótulos + seletor Desktop / Mobile */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3.5 py-2">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-950 px-2.5 py-0.5 text-xs font-medium text-zinc-100">
-          <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
-          Antes · Original
-        </span>
+        {deviceView === "desktop" ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-950 px-2.5 py-0.5 text-xs font-medium text-zinc-100">
+            <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
+            Antes · Original
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/35 bg-indigo-950/70 px-2.5 py-0.5 text-xs font-medium text-indigo-200">
+            <Smartphone className="h-3.5 w-3.5 text-indigo-400" />
+            Prévia Mobile · 390px
+          </span>
+        )}
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {fullPageScreenshotBase64 && (
-            <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => handleModeSwitch("hero")}
-                className={`rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
-                  !isScrollMode
-                    ? "bg-indigo-500 text-white"
-                    : "text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                Hero (1440×900)
-              </button>
-              <button
-                type="button"
-                onClick={() => handleModeSwitch("scroll")}
-                className={`rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
-                  isScrollMode
-                    ? "bg-indigo-500 text-white"
-                    : "text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                Página com Scroll
-              </button>
-            </div>
-          )}
+          <div
+            role="group"
+            aria-label="Alternar visualização Desktop ou Mobile"
+            className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]"
+          >
+            <button
+              type="button"
+              onClick={() => setDeviceView("desktop")}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
+                deviceView === "desktop"
+                  ? "bg-indigo-500 text-white"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              <Monitor className="h-3 w-3" />
+              Desktop
+            </button>
+            <button
+              type="button"
+              onClick={() => setDeviceView("mobile")}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
+                deviceView === "mobile"
+                  ? "bg-indigo-500 text-white"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              <Smartphone className="h-3 w-3" />
+              Mobile
+            </button>
+          </div>
 
-          <span className="font-mono text-[11px] text-zinc-400">
-            Original {Math.round(position)}% · Redesign {Math.round(100 - position)}%
-          </span>
+          {deviceView === "desktop" && (
+            <span className="font-mono text-[11px] text-zinc-400">
+              Original {Math.round(position)}% · Redesign {Math.round(100 - position)}%
+            </span>
+          )}
         </div>
 
         <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/35 bg-indigo-950/70 px-2.5 py-0.5 text-xs font-medium text-indigo-200">
@@ -169,87 +212,116 @@ export function BeforeAfterSlider({
         </span>
       </div>
 
-      {isScrollMode && (
+      {deviceView === "desktop" && isScrollMode && (
         <p className="text-center font-mono text-[11px] text-zinc-500">
-          Role dentro da moldura para comparar Original e Redesign sincronizados · arraste o divisor central
+          Role dentro da moldura para comparar Página Completa (Original vs. Redesign) · arraste o divisor central
         </p>
       )}
 
-      {/* Wrapper externo com overflow-hidden: mantém o divisor fixo na área visível e recorta metade da bolinha em 0%/100% */}
-      <div className="relative w-full overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl shadow-black/50">
-        {/* Moldura rolável interna: fixa em 16:10 no modo Hero, ou rolável em 680px no modo Scroll */}
-        <div
-          ref={scrollFrameRef}
-          className={`w-full ${isScrollMode ? "max-h-[680px] overflow-y-auto" : ""}`}
-        >
+      {deviceView === "mobile" ? (
+        /* Moldura Smartphone 390px centralizada com scroll interno */
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-950/70 py-6 px-4">
+          <div className="w-full max-w-[390px] overflow-hidden rounded-[2.25rem] border-[6px] border-zinc-800 bg-zinc-950 shadow-2xl shadow-black/60 ring-1 ring-zinc-700/60">
+            {/* Barra superior estilo smartphone */}
+            <div className="flex items-center justify-between bg-zinc-900 px-5 py-2 text-[10px] font-mono text-zinc-400 border-b border-zinc-800">
+              <span>9:41</span>
+              <span className="h-3.5 w-16 rounded-full bg-zinc-950 border border-zinc-800" />
+              <span>390px</span>
+            </div>
+
+            <iframe
+              title="Prévia Mobile do Redesign (390px)"
+              sandbox="allow-scripts"
+              srcDoc={mobileIframeSrcDoc}
+              style={{ backgroundColor: safeSurface }}
+              className="block h-[680px] w-full border-0"
+            />
+          </div>
+          <p className="mt-3 font-mono text-[11px] text-zinc-500">
+            Role dentro do smartphone para validar a responsividade mobile do Tailwind gerado
+          </p>
+        </div>
+      ) : (
+        /* Wrapper externo Desktop com overflow-hidden: mantém o divisor fixo na área visível */
+        <div className="relative w-full overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl shadow-black/50">
+          {/* Moldura rolável interna: fixa em 16:10 no modo Hero, ou rolável em 680px no modo Completo */}
           <div
-            ref={containerRef}
+            ref={scrollFrameRef}
+            className={`w-full ${isScrollMode ? "max-h-[680px] overflow-y-auto" : ""}`}
+          >
+            <div
+              ref={containerRef}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={() => setIsDragging(false)}
+              style={isScrollMode ? { height: `${scaledHeightPx}px` } : undefined}
+              className={`relative w-full select-none ${
+                isScrollMode ? "" : "aspect-[16/10] touch-none"
+              }`}
+            >
+              {/* Camada base (Direita / Depois): Redesign IA em viewport virtual escalada */}
+              <div
+                style={{ backgroundColor: safeSurface }}
+                className="absolute inset-0 overflow-hidden"
+              >
+                <iframe
+                  title="Prévia do Redesign"
+                  sandbox="allow-scripts"
+                  srcDoc={desktopIframeSrcDoc}
+                  style={{
+                    width: `${VIRTUAL_WIDTH}px`,
+                    height: `${virtualHeight}px`,
+                    transform: `scale(${scale})`,
+                    transformOrigin: "top left",
+                    backgroundColor: safeSurface,
+                  }}
+                  className={`border-0 ${isDragging ? "pointer-events-none" : ""}`}
+                />
+              </div>
+
+              {/* Camada superior recortada (Esquerda / Antes): Screenshot Original */}
+              <div
+                className="absolute inset-0 pointer-events-none"
+                style={{ clipPath: `inset(0 ${100 - position}% 0 0)` }}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={activeOriginalSrc}
+                  alt="Captura original do site analisado"
+                  draggable={false}
+                  className="h-full w-full object-cover object-top"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Linha divisória e handle sempre centralizados verticalmente na área visível */}
+          <div
+            role="slider"
+            tabIndex={0}
+            aria-label="Comparador Antes e Depois"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(position)}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerCancel={() => setIsDragging(false)}
-            style={isScrollMode ? { height: `${scaledHeightPx}px` } : undefined}
-            className={`relative w-full select-none ${
-              isScrollMode ? "" : "aspect-[16/10] touch-none"
-            }`}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft") setPosition((p) => Math.max(0, p - 4));
+              if (e.key === "ArrowRight") setPosition((p) => Math.min(100, p + 4));
+            }}
+            style={{ left: `${position}%` }}
+            className="absolute top-0 bottom-0 z-30 -translate-x-1/2 cursor-ew-resize touch-none select-none focus:outline-none group"
           >
-            {/* Camada base (Direita / Depois): Redesign IA em viewport virtual escalada */}
-            <div className="absolute inset-0 overflow-hidden bg-white">
-              <iframe
-                title="Prévia do Redesign"
-                sandbox="allow-scripts"
-                srcDoc={iframeSrcDoc}
-                style={{
-                  width: `${VIRTUAL_WIDTH}px`,
-                  height: `${virtualHeight}px`,
-                  transform: `scale(${scale})`,
-                  transformOrigin: "top left",
-                }}
-                className={`border-0 bg-white ${isDragging ? "pointer-events-none" : ""}`}
-              />
-            </div>
-
-            {/* Camada superior recortada (Esquerda / Antes): Screenshot Original */}
-            <div
-              className="absolute inset-0 pointer-events-none"
-              style={{ clipPath: `inset(0 ${100 - position}% 0 0)` }}
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={activeOriginalSrc}
-                alt="Captura original do site analisado"
-                draggable={false}
-                className="h-full w-full object-cover object-top"
-              />
+            <div className="h-full w-0.5 bg-white shadow-[0_0_10px_rgba(0,0,0,0.85)]" />
+            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-indigo-600 text-white shadow-[0_0_0_1px_rgba(0,0,0,0.45),0_4px_16px_rgba(0,0,0,0.55)] transition group-hover:scale-110 group-hover:bg-indigo-500 group-focus-visible:ring-2 group-focus-visible:ring-indigo-300">
+              <MoveHorizontal className="h-4 w-4" />
             </div>
           </div>
         </div>
-
-        {/* Linha divisória e handle sempre centralizados verticalmente na área visível */}
-        <div
-          role="slider"
-          tabIndex={0}
-          aria-label="Comparador Antes e Depois"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(position)}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={() => setIsDragging(false)}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowLeft") setPosition((p) => Math.max(0, p - 4));
-            if (e.key === "ArrowRight") setPosition((p) => Math.min(100, p + 4));
-          }}
-          style={{ left: `${position}%` }}
-          className="absolute top-0 bottom-0 z-30 -translate-x-1/2 cursor-ew-resize touch-none select-none focus:outline-none group"
-        >
-          <div className="h-full w-0.5 bg-white shadow-[0_0_10px_rgba(0,0,0,0.85)]" />
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-indigo-600 text-white shadow-[0_0_0_1px_rgba(0,0,0,0.45),0_4px_16px_rgba(0,0,0,0.55)] transition group-hover:scale-110 group-hover:bg-indigo-500 group-focus-visible:ring-2 group-focus-visible:ring-indigo-300">
-            <MoveHorizontal className="h-4 w-4" />
-          </div>
-        </div>
-      </div>
+      )}
     </div>
   );
 }

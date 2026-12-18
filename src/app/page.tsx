@@ -61,7 +61,6 @@ const TABS: { id: TabId; label: string; icon: typeof Palette }[] = [
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState<TabId>("visual_dna");
   const [mode, setMode] = useState<AnalysisMode>("fold");
-  const [previewVariant, setPreviewVariant] = useState<"hero" | "full">("hero");
   const [stage, setStage] = useState<AnalysisStage>("idle");
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -94,13 +93,6 @@ export default function HomePage() {
   useEffect(() => {
     void refreshHistory();
   }, [refreshHistory]);
-
-  const handlePreviewVariantChange = useCallback((variant: "hero" | "full") => {
-    setPreviewVariant(variant);
-    if (previewScrollRef.current) {
-      previewScrollRef.current.scrollTop = 0;
-    }
-  }, []);
 
   const isLoading =
     stage === "scraping" ||
@@ -149,7 +141,9 @@ export default function HomePage() {
       const data = payload as ScreenshotPayload;
       latestScreenshotRef.current = data;
       setScreenshotData(data);
-      setPreviewVariant("hero");
+      if (previewScrollRef.current) {
+        previewScrollRef.current.scrollTop = 0;
+      }
       setShowPreview(true);
       setStage("screenshot");
       setStatusMessage(
@@ -379,7 +373,9 @@ export default function HomePage() {
     });
     setDeterministic(saved.deterministic ?? null);
     setAiResult(saved.result);
-    setPreviewVariant("hero");
+    if (previewScrollRef.current) {
+      previewScrollRef.current.scrollTop = 0;
+    }
     setShowPreview(true);
     setActiveTab("visual_dna");
     setStage("complete");
@@ -603,44 +599,15 @@ export default function HomePage() {
                 {showPreview && (
                   <div className="border-t border-zinc-800 bg-zinc-950/70 p-4 space-y-3">
                     {screenshotData.fullPageScreenshot && (
-                      <div className="flex flex-col items-center gap-1.5">
-                        <div className="inline-flex rounded-xl border border-zinc-800 bg-zinc-900 p-1 text-xs">
-                          <button
-                            type="button"
-                            onClick={() => handlePreviewVariantChange("hero")}
-                            className={`rounded-lg px-3 py-1 font-medium transition cursor-pointer ${
-                              previewVariant === "hero"
-                                ? "bg-indigo-500 text-white"
-                                : "text-zinc-400 hover:text-zinc-100"
-                            }`}
-                          >
-                            Hero (1440×900)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handlePreviewVariantChange("full")}
-                            className={`rounded-lg px-3 py-1 font-medium transition cursor-pointer ${
-                              previewVariant === "full"
-                                ? "bg-indigo-500 text-white"
-                                : "text-zinc-400 hover:text-zinc-100"
-                            }`}
-                          >
-                            Página Completa
-                          </button>
-                        </div>
-
-                        {previewVariant === "full" && (
-                          <p className="text-[11px] font-mono text-zinc-500">
-                            Visualizando 1440×3000 · role dentro da moldura para inspecionar
-                          </p>
-                        )}
-                      </div>
+                      <p className="text-center text-[11px] font-mono text-zinc-500">
+                        Visualizando Página Completa (1440×3000) · role dentro da moldura para inspecionar
+                      </p>
                     )}
 
                     <div
                       ref={previewScrollRef}
                       className={`mx-auto max-w-4xl overflow-hidden rounded-xl border border-zinc-800 shadow-lg shadow-black/40 ${
-                        previewVariant === "full" && screenshotData.fullPageScreenshot
+                        screenshotData.fullPageScreenshot
                           ? "max-h-[600px] overflow-y-auto"
                           : ""
                       }`}
@@ -648,12 +615,12 @@ export default function HomePage() {
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={
-                          previewVariant === "full" && screenshotData.fullPageScreenshot
+                          screenshotData.fullPageScreenshot
                             ? `data:image/jpeg;base64,${screenshotData.fullPageScreenshot}`
                             : `data:${screenshotData.mimeType || "image/jpeg"};base64,${screenshotData.screenshot}`
                         }
                         alt={
-                          previewVariant === "full" && screenshotData.fullPageScreenshot
+                          screenshotData.fullPageScreenshot
                             ? `Captura Página Completa de ${screenshotData.finalUrl}`
                             : `Captura Above the Fold de ${screenshotData.finalUrl}`
                         }
@@ -709,6 +676,10 @@ export default function HomePage() {
               {TABS.map((tab) => {
                 const Icon = tab.icon;
                 const isActive = activeTab === tab.id;
+                const tabLabel =
+                  tab.id === "redesign" && screenshotData?.fullPageScreenshot
+                    ? "Redesign Completo"
+                    : tab.label;
                 return (
                   <button
                     key={tab.id}
@@ -723,7 +694,7 @@ export default function HomePage() {
                     }`}
                   >
                     <Icon className="h-4 w-4 shrink-0" />
-                    <span>{tab.label}</span>
+                    <span>{tabLabel}</span>
                   </button>
                 );
               })}
@@ -759,6 +730,7 @@ export default function HomePage() {
                   screenshotBase64={screenshotData?.screenshot}
                   fullPageScreenshotBase64={screenshotData?.fullPageScreenshot}
                   screenshotMimeType={screenshotData?.mimeType}
+                  surfaceColor={aiResult?.visual_dna.palette.surface}
                   redesignHero={aiResult?.redesign_hero}
                   isAiLoading={isLoading}
                 />

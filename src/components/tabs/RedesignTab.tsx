@@ -10,6 +10,7 @@ interface RedesignTabProps {
   screenshotBase64?: string | null;
   fullPageScreenshotBase64?: string | null;
   screenshotMimeType?: string;
+  surfaceColor?: string;
   redesignHero?: AnalysisResult["redesign_hero"];
   isAiLoading?: boolean;
 }
@@ -18,10 +19,12 @@ export function RedesignTab({
   screenshotBase64,
   fullPageScreenshotBase64,
   screenshotMimeType = "image/jpeg",
+  surfaceColor,
   redesignHero,
   isAiLoading,
 }: RedesignTabProps) {
   const [copied, setCopied] = useState(false);
+  const isFullMode = Boolean(fullPageScreenshotBase64);
 
   const formattedHtml = useMemo(
     () =>
@@ -48,7 +51,9 @@ export function RedesignTab({
         <div className="flex items-center gap-2 text-sm text-zinc-400">
           <Wand2 className="h-4 w-4 text-indigo-400" />
           {isAiLoading
-            ? "Gerando proposta de redesign do Hero em HTML + Tailwind CSS..."
+            ? isFullMode
+              ? "Gerando proposta de redesign completo da página em HTML + Tailwind CSS..."
+              : "Gerando proposta de redesign em HTML + Tailwind CSS..."
             : "O comparador Antes/Depois e o código do redesign aparecerão aqui."}
         </div>
         <div className="aspect-[16/10] w-full animate-pulse rounded-2xl bg-zinc-800/60" />
@@ -58,11 +63,12 @@ export function RedesignTab({
 
   return (
     <div className="space-y-6 animate-tab-enter">
-      {/* Comparador Interativo Antes / Depois */}
+      {/* Comparador Interativo Antes / Depois + Preview Mobile */}
       <BeforeAfterSlider
         originalScreenshotBase64={screenshotBase64}
         fullPageScreenshotBase64={fullPageScreenshotBase64}
         originalScreenshotMimeType={screenshotMimeType}
+        surfaceColor={surfaceColor}
         redesignHtmlTailwind={redesignHero.html_tailwind}
       />
 
@@ -82,7 +88,9 @@ export function RedesignTab({
         <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3">
           <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
             <Code2 className="h-4 w-4 text-indigo-400" />
-            Código HTML + Tailwind CSS (Hero Redesign)
+            {isFullMode
+              ? "Código HTML + Tailwind CSS (Redesign Completo)"
+              : "Código HTML + Tailwind CSS (Redesign)"}
           </div>
           <button
             type="button"
