@@ -1,7 +1,7 @@
 "use client";
 
 import { LayoutTemplate, Layers } from "lucide-react";
-import type { AnalysisResult } from "@/lib/ai/schema";
+import type { AnalysisResult, WireframeBlock } from "@/lib/ai/schema";
 
 interface WireframeTabProps {
   blocks?: AnalysisResult["wireframe_blocks"];
@@ -10,9 +10,9 @@ interface WireframeTabProps {
 }
 
 const HEIGHT_CLASSES: Record<"sm" | "md" | "lg", string> = {
-  sm: "min-h-[76px]",
-  md: "min-h-[128px]",
-  lg: "min-h-[196px]",
+  sm: "min-h-[84px]",
+  md: "min-h-[138px]",
+  lg: "min-h-[208px]",
 };
 
 const HEIGHT_LABELS: Record<"sm" | "md" | "lg", string> = {
@@ -27,6 +27,148 @@ const PAGE_TYPE_LABELS: Record<AnalysisResult["metadata"]["page_type"], string> 
   product_page: "Página de Produto",
   other: "Outro",
 };
+
+function BlockSkeleton({ block }: { block: WireframeBlock }) {
+  const text = `${block.id} ${block.label}`.toLowerCase();
+
+  // Navbar / Header / Menu
+  if (
+    text.includes("nav") ||
+    text.includes("header") ||
+    text.includes("cabeçalho") ||
+    text.includes("cabecalho") ||
+    text.includes("menu") ||
+    text.includes("barra")
+  ) {
+    return (
+      <div className="my-3 flex items-center justify-between gap-4 rounded-lg border border-zinc-700/60 bg-zinc-900/50 px-3 py-2.5 opacity-75">
+        <div className="flex items-center gap-2">
+          <div className="h-4 w-4 rounded bg-zinc-500/70" />
+          <div className="h-2.5 w-16 rounded bg-zinc-500/70" />
+        </div>
+        <div className="hidden sm:flex items-center gap-3">
+          <div className="h-2 w-10 rounded bg-zinc-600/80" />
+          <div className="h-2 w-12 rounded bg-zinc-600/80" />
+          <div className="h-2 w-10 rounded bg-zinc-600/80" />
+          <div className="h-2 w-12 rounded bg-zinc-600/80" />
+        </div>
+        <div className="h-5 w-16 rounded-md bg-indigo-500/40 border border-indigo-400/30" />
+      </div>
+    );
+  }
+
+  // Hero / Produto principal (2 colunas)
+  if (
+    text.includes("hero") ||
+    text.includes("proposta") ||
+    text.includes("destaque") ||
+    text.includes("produto") ||
+    text.includes("galeria")
+  ) {
+    return (
+      <div className="my-3 grid grid-cols-1 sm:grid-cols-12 gap-4 rounded-lg border border-zinc-700/60 bg-zinc-900/50 p-3.5 opacity-80">
+        <div className="sm:col-span-7 flex flex-col justify-center space-y-2.5">
+          <div className="h-2 w-24 rounded-full bg-indigo-500/35" />
+          <div className="h-3.5 w-5/6 rounded bg-zinc-500/80" />
+          <div className="h-3.5 w-3/5 rounded bg-zinc-500/70" />
+          <div className="h-2 w-4/5 rounded bg-zinc-600/70" />
+          <div className="flex items-center gap-2 pt-1">
+            <div className="h-6 w-24 rounded-md bg-indigo-500/45 border border-indigo-400/30" />
+            <div className="h-6 w-20 rounded-md border border-zinc-600 bg-zinc-800/80" />
+          </div>
+        </div>
+        <div className="sm:col-span-5 flex flex-col justify-between rounded-lg border border-zinc-700/70 bg-zinc-800/60 p-3 min-h-[88px]">
+          <div className="flex items-center justify-between">
+            <div className="h-2 w-12 rounded bg-zinc-500/70" />
+            <div className="h-2 w-8 rounded bg-emerald-500/40" />
+          </div>
+          <div className="grid grid-cols-3 gap-1.5 my-2">
+            <div className="h-8 rounded bg-zinc-700/70" />
+            <div className="h-8 rounded bg-zinc-700/70" />
+            <div className="h-8 rounded bg-zinc-700/70" />
+          </div>
+          <div className="h-2 w-full rounded bg-zinc-700/80" />
+        </div>
+      </div>
+    );
+  }
+
+  // Grade / Soluções / Recursos / Cards / Preços / Benefícios
+  if (
+    text.includes("grade") ||
+    text.includes("grid") ||
+    text.includes("soluç") ||
+    text.includes("soluc") ||
+    text.includes("recurso") ||
+    text.includes("feature") ||
+    text.includes("benef") ||
+    text.includes("preço") ||
+    text.includes("preco") ||
+    text.includes("plano") ||
+    text.includes("card")
+  ) {
+    return (
+      <div className="my-3 grid grid-cols-3 gap-2.5 opacity-80">
+        {[0, 1, 2].map((i) => (
+          <div
+            key={i}
+            className="rounded-lg border border-zinc-700/60 bg-zinc-900/50 p-2.5 space-y-2"
+          >
+            <div className="h-5 w-5 rounded-md bg-zinc-600/70" />
+            <div className="h-2.5 w-3/4 rounded bg-zinc-500/75" />
+            <div className="h-2 w-full rounded bg-zinc-700/80" />
+            <div className="h-2 w-2/3 rounded bg-zinc-700/80" />
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  // Prova social / Logos
+  if (
+    text.includes("logo") ||
+    text.includes("social") ||
+    text.includes("cliente") ||
+    text.includes("parceiro") ||
+    text.includes("marca")
+  ) {
+    return (
+      <div className="my-3 flex items-center justify-around gap-3 rounded-lg border border-zinc-700/60 bg-zinc-900/40 px-4 py-3 opacity-70">
+        {[0, 1, 2, 3, 4].map((i) => (
+          <div key={i} className="h-3 w-14 rounded bg-zinc-600/80" />
+        ))}
+      </div>
+    );
+  }
+
+  // Rodapé / Footer / CTA Final
+  if (
+    text.includes("footer") ||
+    text.includes("rodap") ||
+    text.includes("cta") ||
+    text.includes("chamada") ||
+    text.includes("final")
+  ) {
+    return (
+      <div className="my-3 flex flex-col items-center justify-center gap-2.5 rounded-lg border border-zinc-700/60 bg-zinc-900/50 px-4 py-4 opacity-80">
+        <div className="h-2.5 w-44 rounded bg-zinc-500/80" />
+        <div className="h-2 w-60 max-w-full rounded bg-zinc-600/70" />
+        <div className="h-6 w-28 rounded-md bg-indigo-500/40 border border-indigo-400/30 mt-0.5" />
+      </div>
+    );
+  }
+
+  // Fallback estrutural limpo
+  return (
+    <div className="my-3 space-y-2 rounded-lg border border-zinc-700/50 bg-zinc-900/40 p-3 opacity-65">
+      <div className="h-2.5 w-1/3 rounded bg-zinc-500/80" />
+      <div className="h-2 w-3/4 rounded bg-zinc-600/70" />
+      {block.relative_height !== "sm" && (
+        <div className="h-2 w-1/2 rounded bg-zinc-700/80" />
+      )}
+    </div>
+  );
+}
 
 export function WireframeTab({ blocks, metadata, isAiLoading }: WireframeTabProps) {
   if (!blocks) {
@@ -118,13 +260,7 @@ export function WireframeTab({ blocks, metadata, isAiLoading }: WireframeTabProp
                 </div>
               </div>
 
-              {/* Linhas sutis de wireframe decorativo */}
-              <div className="my-3 space-y-1.5 opacity-35">
-                <div className="h-2 w-1/3 rounded bg-zinc-500" />
-                {block.relative_height !== "sm" && (
-                  <div className="h-2 w-2/3 rounded bg-zinc-600" />
-                )}
-              </div>
+              <BlockSkeleton block={block} />
 
               <p className="text-xs sm:text-sm leading-relaxed text-zinc-300">
                 {block.purpose}

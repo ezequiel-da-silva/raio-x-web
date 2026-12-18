@@ -73,12 +73,20 @@ export function BeforeAfterSlider({
 
   return (
     <div className="space-y-2.5">
-      <div className="flex items-center justify-between text-xs text-zinc-400">
-        <span>
-          Arraste o divisor central para comparar Original vs. Redesign IA (escala 1:1 de 1440×900)
+      {/* Barra superior externa com rótulos sem sobrepor o preview 1440×900 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3.5 py-2">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-950 px-2.5 py-0.5 text-xs font-medium text-zinc-100">
+          <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
+          Antes · Original
         </span>
-        <span className="font-mono text-zinc-300">
-          Original {Math.round(position)}% / Redesign {Math.round(100 - position)}%
+
+        <span className="font-mono text-[11px] text-zinc-400">
+          Original {Math.round(position)}% · Redesign {Math.round(100 - position)}%
+        </span>
+
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/35 bg-indigo-950/70 px-2.5 py-0.5 text-xs font-medium text-indigo-200">
+          <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" />
+          Depois · Redesign IA
         </span>
       </div>
 
@@ -130,14 +138,6 @@ export function BeforeAfterSlider({
             draggable={false}
             className="h-full w-full object-cover object-top"
           />
-        </div>
-
-        {/* Badges de identificação */}
-        <div className="pointer-events-none absolute left-3 top-3 z-20 rounded-full border border-white/15 bg-zinc-950/80 px-3 py-1 text-xs font-medium text-zinc-100 backdrop-blur-md">
-          Antes · Original
-        </div>
-        <div className="pointer-events-none absolute right-3 top-3 z-20 rounded-full border border-indigo-400/30 bg-indigo-950/85 px-3 py-1 text-xs font-medium text-indigo-200 backdrop-blur-md">
-          Depois · Redesign IA
         </div>
 
         {/* Linha divisória e handle arrastável */}

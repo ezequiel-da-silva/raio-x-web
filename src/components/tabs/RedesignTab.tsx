@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Check, Code2, Copy, Sparkles, Wand2 } from "lucide-react";
 import type { AnalysisResult } from "@/lib/ai/schema";
 import { BeforeAfterSlider } from "@/components/BeforeAfterSlider";
+import { formatCodeSnippet } from "@/utils/formatCode";
 
 interface RedesignTabProps {
   screenshotBase64?: string | null;
@@ -20,10 +21,18 @@ export function RedesignTab({
 }: RedesignTabProps) {
   const [copied, setCopied] = useState(false);
 
+  const formattedHtml = useMemo(
+    () =>
+      redesignHero
+        ? formatCodeSnippet(redesignHero.html_tailwind, "html")
+        : "",
+    [redesignHero]
+  );
+
   const handleCopy = async () => {
-    if (!redesignHero) return;
+    if (!formattedHtml) return;
     try {
-      await navigator.clipboard.writeText(redesignHero.html_tailwind);
+      await navigator.clipboard.writeText(formattedHtml);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -90,8 +99,8 @@ export function RedesignTab({
             )}
           </button>
         </div>
-        <pre className="max-h-96 overflow-auto bg-zinc-950/80 p-4 font-mono text-xs leading-relaxed text-zinc-300">
-          <code>{redesignHero.html_tailwind}</code>
+        <pre className="max-h-96 overflow-auto whitespace-pre bg-zinc-950/80 p-4 font-mono text-xs leading-relaxed text-zinc-300">
+          <code>{formattedHtml}</code>
         </pre>
       </div>
     </div>

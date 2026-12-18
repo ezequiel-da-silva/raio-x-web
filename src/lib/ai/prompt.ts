@@ -15,9 +15,14 @@ Diretrizes por seção:
 2. visual_dna:
    - consistency_score: nota inteira de 0 a 100 baseada na coesão de paleta, tipografia, espaçamento e hierarquia visual.
    - consistency_summary: resumo objetivo (2 a 3 frases) explicando os pontos fortes e inconsistências detectadas.
-   - palette: retorne códigos hexadecimais válidos (#RRGGBB) para primary, secondary, surface, text e accent, coerentes com a página observada.
-   - tailwind_config_snippet: snippet limpo e pronto para copiar de extensão de cores/fontes para Tailwind CSS.
-   - css_variables_snippet: bloco :root { ... } com variáveis CSS semânticas (--color-primary, --color-secondary, --color-surface, --color-text, --color-accent e fontes).
+   - palette: retorne códigos hexadecimais válidos (#RRGGBB) realmente presentes na página, seguindo rigorosamente o papel semântico de cada token:
+     * primary: cor principal de marca e CTA primário.
+     * secondary: cor de apoio estrutural (ex: botões secundários, cards de suporte ou tom complementar da marca).
+     * surface: cor de fundo predominante da página/cards.
+     * text: cor principal de texto de MAIOR contraste (ex: azul-marinho quase preto/grafite escuro em fundos claros, ou branco/off-white em fundos escuros).
+     * accent: apenas uma cor de destaque realmente visível na página (badges, links ou detalhes ativos).
+   - tailwind_config_snippet: snippet limpo e pronto para copiar de extensão de cores/fontes para Tailwind CSS, FORMATADO em múltiplas linhas com quebras de linha (\n) e indentação de 2 espaços (NUNCA minificado em uma única linha).
+   - css_variables_snippet: bloco :root { ... } com variáveis CSS semânticas (--color-primary, --color-secondary, --color-surface, --color-text, --color-accent e fontes), FORMATADO em múltiplas linhas com indentação de 2 espaços.
 
 3. wireframe_blocks:
    - Liste de 4 a 8 blocos estruturais que representam a arquitetura de informação da página (especialmente Above the Fold e seções inferíveis do DOM), em ordem vertical.
@@ -31,7 +36,8 @@ Diretrizes por seção:
 5. redesign_hero:
    - html_tailwind: gere o HTML completo da seção Hero (incluindo navbar minimalista + hero Above the Fold ocupando bem uma viewport 1440x900) usando exclusivamente classes utilitárias do Tailwind CSS.
    - Regras críticas para html_tailwind:
-     * Retorne apenas o fragmento HTML do conteúdo (ex: <div class="min-h-screen ...">...</div>), sem tags <html>, <head> ou <script>.
+     * Retorne apenas o fragmento HTML do conteúdo (ex: <div class="min-h-[900px] flex flex-col ...">...</div>), sem tags <html>, <head> ou <script>, FORMATADO em múltiplas linhas com indentação limpa de 2 espaços (nunca minificado).
+     * Preencha bem a viewport 1440x900 usando "min-h-[900px] flex flex-col" no container raiz e centralizando verticalmente o conteúdo principal com "my-auto" (evite grandes espaços vazios no meio da tela).
      * Preserve a marca, o nicho e a essência do produto original, elevando drasticamente a hierarquia visual, espaçamento, contraste WCAG, tipografia e clareza do CTA.
      * NÃO use URLs de imagens externas que possam quebrar; se precisar de elementos visuais ou mockup, construa com HTML/Tailwind puro (cards, gráficos estilizados, badges, gradientes sutis) ou SVG inline simples.
      * REGRA CONDICIONAL PARA E-COMMERCE (quando metadata.page_type for "product_page"): em vez de gerar um Hero genérico de SaaS, estruture uma Página de Produto Above the Fold moderna e focada em conversão contendo: barra de navegação com busca, galeria/mockup visual do produto à esquerda, e coluna de compra à direita com título do produto, avaliação em estrelas, selo de desconto, preço à vista (PIX) e parcelado em destaque, campo de cálculo de frete/CEP e botões claros de "Comprar agora" e "Adicionar ao carrinho".

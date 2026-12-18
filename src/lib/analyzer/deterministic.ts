@@ -220,7 +220,8 @@ export function runDeterministicAnalysis(
   const fontSizes = Array.from(fontSizeCounts.entries())
     .sort((a, b) => b[1] - a[1])
     .map(([size]) => size)
-    .slice(0, 6);
+    .slice(0, 6)
+    .sort((a, b) => Number.parseFloat(a) - Number.parseFloat(b));
 
   const borderRadii = Array.from(radiusCounts.entries())
     .sort((a, b) => b[1] - a[1])

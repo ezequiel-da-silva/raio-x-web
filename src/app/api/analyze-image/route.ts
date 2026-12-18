@@ -127,10 +127,23 @@ export async function POST(request: Request): Promise<Response> {
 
     return Response.json(aiResult);
   } catch (err) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "Erro ao analisar a imagem enviada com a IA.";
+    const raw = err instanceof Error ? err.message : String(err);
+    const lower = raw.toLowerCase();
+    let message = "Não foi possível analisar a imagem enviada. Tente novamente em alguns instantes.";
+    if (
+      lower.includes("503") ||
+      lower.includes("unavailable") ||
+      lower.includes("high demand") ||
+      lower.includes("overloaded")
+    ) {
+      message =
+        "O servidor de IA do Gemini está com alta demanda no momento. Aguarde alguns segundos e tente enviar novamente.";
+    } else if (lower.includes("429") || lower.includes("quota")) {
+      message =
+        "Limite temporário de requisições da API do Gemini atingido. Aguarde um instante e tente novamente.";
+    } else if (lower.includes("gemini_api_key")) {
+      message = raw;
+    }
     return Response.json({ error: message }, { status: 500 });
   }
 }

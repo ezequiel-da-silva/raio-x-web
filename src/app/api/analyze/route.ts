@@ -91,15 +91,39 @@ function classifyError(error: unknown): { code: string; message: string } {
   }
 
   if (
-    lower.includes("api key") ||
-    lower.includes("quota") ||
+    lower.includes("503") ||
+    lower.includes("unavailable") ||
+    lower.includes("high demand") ||
+    lower.includes("overloaded")
+  ) {
+    return {
+      code: "AI_OVERLOADED",
+      message:
+        "O servidor de IA do Gemini está com alta demanda no momento. Isso costuma ser temporário — aguarde alguns segundos e clique em Analisar novamente.",
+    };
+  }
+
+  if (
     lower.includes("429") ||
+    lower.includes("quota") ||
+    lower.includes("resource_exhausted")
+  ) {
+    return {
+      code: "AI_RATE_LIMIT",
+      message:
+        "Limite temporário de requisições da API do Gemini atingido. Aguarde um instante e tente novamente.",
+    };
+  }
+
+  if (
+    lower.includes("api key") ||
     lower.includes("gemini") ||
     lower.includes("google")
   ) {
     return {
       code: "AI_API_ERROR",
-      message: `Falha na API do Gemini: ${rawMessage}`,
+      message:
+        "Não foi possível concluir a análise com a IA do Gemini. Verifique sua chave de API ou tente novamente em alguns instantes.",
     };
   }
 

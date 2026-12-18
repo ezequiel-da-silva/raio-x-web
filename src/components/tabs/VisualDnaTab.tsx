@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Check, Copy, Palette, Type, Gauge, Code2 } from "lucide-react";
 import type { AnalysisResult } from "@/lib/ai/schema";
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
@@ -10,6 +10,7 @@ import {
   getWcagLevel,
   normalizeHex,
 } from "@/utils/color";
+import { formatCodeSnippet } from "@/utils/formatCode";
 
 interface VisualDnaTabProps {
   visualDna?: AnalysisResult["visual_dna"];
@@ -37,6 +38,22 @@ export function VisualDnaTab({
   isAiLoading,
 }: VisualDnaTabProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const formattedTailwind = useMemo(
+    () =>
+      visualDna
+        ? formatCodeSnippet(visualDna.tailwind_config_snippet, "js")
+        : "",
+    [visualDna]
+  );
+
+  const formattedCss = useMemo(
+    () =>
+      visualDna
+        ? formatCodeSnippet(visualDna.css_variables_snippet, "css")
+        : "",
+    [visualDna]
+  );
 
   const handleCopy = async (key: string, text: string) => {
     try {
@@ -142,8 +159,8 @@ export function VisualDnaTab({
                     className="flex h-20 w-full items-end justify-between p-2.5"
                     style={{ backgroundColor: hex, color: textColor }}
                   >
-                    <span className="rounded bg-black/20 px-1.5 py-0.5 text-[10px] font-semibold backdrop-blur-xs">
-                      {wcag ? `WCAG ${wcag}` : label}
+                    <span className="rounded bg-black/25 px-1.5 py-0.5 text-[10px] font-semibold backdrop-blur-xs whitespace-nowrap">
+                      {wcag ? `WCAG ${wcag} vs ${textColor}` : label}
                     </span>
                     {copiedKey === `token-${key}` ? (
                       <Check className="h-3.5 w-3.5" />
@@ -238,27 +255,40 @@ export function VisualDnaTab({
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              {deterministic.dominantColors.map((color) => (
-                <button
-                  key={color.hex}
-                  type="button"
-                  onClick={() => handleCopy(`det-${color.hex}`, color.hex)}
-                  className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-950/70 p-2 text-left transition hover:border-zinc-700 cursor-pointer"
-                >
-                  <span
-                    className="h-7 w-7 shrink-0 rounded-lg border border-white/10"
-                    style={{ backgroundColor: color.hex }}
-                  />
-                  <div className="min-w-0">
-                    <div className="truncate font-mono text-[11px] font-medium text-zinc-200">
-                      {copiedKey === `det-${color.hex}` ? "Copiado!" : color.hex}
+              {deterministic.dominantColors.map((color) => {
+                const shortRole =
+                  color.role === "background"
+                    ? "bg"
+                    : color.role === "text"
+                      ? "text"
+                      : "mixed";
+                return (
+                  <button
+                    key={color.hex}
+                    type="button"
+                    onClick={() => handleCopy(`det-${color.hex}`, color.hex)}
+                    className="flex h-14 items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 px-2.5 py-2 text-left transition hover:border-zinc-700 cursor-pointer"
+                  >
+                    <span
+                      className="h-7 w-7 shrink-0 rounded-lg border border-white/10"
+                      style={{ backgroundColor: color.hex }}
+                    />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="truncate font-mono text-[11px] font-medium text-zinc-200 whitespace-nowrap">
+                        {copiedKey === `det-${color.hex}` ? "Copiado!" : color.hex}
+                      </div>
+                      <div className="flex items-center gap-1.5 whitespace-nowrap">
+                        <span className="font-mono text-[10px] text-zinc-400">
+                          {color.percentage}%
+                        </span>
+                        <span className="rounded bg-zinc-800 px-1.5 py-0.25 text-[9px] font-medium uppercase tracking-wide text-zinc-400">
+                          {shortRole}
+                        </span>
+                      </div>
                     </div>
-                    <div className="text-[10px] text-zinc-500">
-                      {color.percentage}% · {color.role}
-                    </div>
-                  </div>
-                </button>
-              ))}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -275,7 +305,7 @@ export function VisualDnaTab({
               </div>
               <button
                 type="button"
-                onClick={() => handleCopy("tailwind", visualDna.tailwind_config_snippet)}
+                onClick={() => handleCopy("tailwind", formattedTailwind)}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:bg-zinc-700 cursor-pointer"
               >
                 {copiedKey === "tailwind" ? (
@@ -291,8 +321,8 @@ export function VisualDnaTab({
                 )}
               </button>
             </div>
-            <pre className="max-h-72 overflow-auto p-4 font-mono text-xs leading-relaxed text-zinc-300 bg-zinc-950/70">
-              <code>{visualDna.tailwind_config_snippet}</code>
+            <pre className="max-h-72 overflow-auto whitespace-pre p-4 font-mono text-xs leading-relaxed text-zinc-300 bg-zinc-950/70">
+              <code>{formattedTailwind}</code>
             </pre>
           </div>
 
@@ -304,7 +334,7 @@ export function VisualDnaTab({
               </div>
               <button
                 type="button"
-                onClick={() => handleCopy("css", visualDna.css_variables_snippet)}
+                onClick={() => handleCopy("css", formattedCss)}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:bg-zinc-700 cursor-pointer"
               >
                 {copiedKey === "css" ? (
@@ -320,8 +350,8 @@ export function VisualDnaTab({
                 )}
               </button>
             </div>
-            <pre className="max-h-72 overflow-auto p-4 font-mono text-xs leading-relaxed text-zinc-300 bg-zinc-950/70">
-              <code>{visualDna.css_variables_snippet}</code>
+            <pre className="max-h-72 overflow-auto whitespace-pre p-4 font-mono text-xs leading-relaxed text-zinc-300 bg-zinc-950/70">
+              <code>{formattedCss}</code>
             </pre>
           </div>
         </div>

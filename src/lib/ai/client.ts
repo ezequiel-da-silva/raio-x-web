@@ -79,21 +79,44 @@ export async function analyzeWithGemini(
 
   parts.push({ text: userPrompt });
 
-  const response = await ai.models.generateContent({
-    model: GEMINI_MODEL,
-    contents: [
-      {
-        role: "user",
-        parts,
-      },
-    ],
-    config: {
-      systemInstruction: SYSTEM_PROMPT,
-      responseMimeType: "application/json",
-      responseJsonSchema,
-      temperature: 0.35,
-    },
-  });
+  let response;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      response = await ai.models.generateContent({
+        model: GEMINI_MODEL,
+        contents: [
+          {
+            role: "user",
+            parts,
+          },
+        ],
+        config: {
+          systemInstruction: SYSTEM_PROMPT,
+          responseMimeType: "application/json",
+          responseJsonSchema,
+          temperature: 0.35,
+        },
+      });
+      break;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isTransient503 =
+        msg.includes("503") ||
+        msg.includes("UNAVAILABLE") ||
+        msg.toLowerCase().includes("high demand") ||
+        msg.toLowerCase().includes("overloaded");
+
+      if (isTransient503 && attempt < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 1800));
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  if (!response) {
+    throw new Error("Não foi possível obter resposta do modelo Gemini.");
+  }
 
   const text = response.text;
   if (!text) {
