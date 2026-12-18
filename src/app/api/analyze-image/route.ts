@@ -1,0 +1,136 @@
+import {
+  analyzeWithGemini,
+  type SupportedImageMimeType,
+} from "@/lib/ai/client";
+import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
+
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+const ALLOWED_MIME_TYPES = new Set<SupportedImageMimeType>([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
+
+const EMPTY_DETERMINISTIC: DeterministicAnalysis = {
+  dominantColors: [],
+  fonts: [],
+  fontSizes: [],
+  borderRadii: [],
+  elementsAnalyzed: 0,
+  summary: "Análise 100% visual a partir de screenshot enviado manualmente.",
+};
+
+export async function POST(request: Request): Promise<Response> {
+  try {
+    const contentType = request.headers.get("content-type") || "";
+    let screenshotBase64 = "";
+    let screenshotMimeType: SupportedImageMimeType = "image/jpeg";
+    let labelUrl = "";
+    let title = "Screenshot enviado manualmente";
+
+    if (contentType.includes("multipart/form-data")) {
+      const formData = await request.formData();
+      const image = formData.get("image");
+      const rawUrl = formData.get("url");
+
+      if (typeof rawUrl === "string" && rawUrl.trim()) {
+        labelUrl = rawUrl.trim();
+      }
+
+      if (!(image instanceof File)) {
+        return Response.json(
+          { error: "Envie uma imagem no campo 'image' (PNG, JPEG ou WebP)." },
+          { status: 400 }
+        );
+      }
+
+      if (!ALLOWED_MIME_TYPES.has(image.type as SupportedImageMimeType)) {
+        return Response.json(
+          { error: "Formato não suportado. Use PNG, JPEG ou WebP." },
+          { status: 400 }
+        );
+      }
+
+      if (image.size > MAX_IMAGE_BYTES) {
+        return Response.json(
+          { error: "A imagem excede o limite máximo de 5 MB." },
+          { status: 400 }
+        );
+      }
+
+      const arrayBuffer = await image.arrayBuffer();
+      screenshotBase64 = Buffer.from(arrayBuffer).toString("base64");
+      screenshotMimeType = image.type as SupportedImageMimeType;
+      if (image.name) {
+        title = image.name;
+      }
+    } else if (contentType.includes("application/json")) {
+      const body = (await request.json()) as {
+        image?: string;
+        mimeType?: string;
+        url?: string;
+        title?: string;
+      };
+
+      if (!body.image || typeof body.image !== "string") {
+        return Response.json(
+          { error: "Informe o campo 'image' em base64." },
+          { status: 400 }
+        );
+      }
+
+      const dataUrlMatch = body.image.match(
+        /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/i
+      );
+      if (dataUrlMatch) {
+        screenshotMimeType = dataUrlMatch[1].toLowerCase() as SupportedImageMimeType;
+        screenshotBase64 = dataUrlMatch[2];
+      } else {
+        screenshotBase64 = body.image.trim();
+        if (
+          body.mimeType &&
+          ALLOWED_MIME_TYPES.has(body.mimeType as SupportedImageMimeType)
+        ) {
+          screenshotMimeType = body.mimeType as SupportedImageMimeType;
+        }
+      }
+
+      const approxBytes = Math.ceil((screenshotBase64.length * 3) / 4);
+      if (approxBytes > MAX_IMAGE_BYTES) {
+        return Response.json(
+          { error: "A imagem excede o limite máximo de 5 MB." },
+          { status: 400 }
+        );
+      }
+
+      if (typeof body.url === "string" && body.url.trim()) {
+        labelUrl = body.url.trim();
+      }
+      if (typeof body.title === "string" && body.title.trim()) {
+        title = body.title.trim();
+      }
+    } else {
+      return Response.json(
+        { error: "Envie multipart/form-data com 'image' ou JSON com base64." },
+        { status: 400 }
+      );
+    }
+
+    const aiResult = await analyzeWithGemini({
+      url: labelUrl || "upload://screenshot-manual",
+      title,
+      screenshotBase64,
+      screenshotMimeType,
+      domTree: [],
+      deterministic: EMPTY_DETERMINISTIC,
+    });
+
+    return Response.json(aiResult);
+  } catch (err) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : "Erro ao analisar a imagem enviada com a IA.";
+    return Response.json({ error: message }, { status: 500 });
+  }
+}

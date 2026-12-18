@@ -1,68 +1,587 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import { useCallback, useRef, useState, type ChangeEvent } from "react";
+import {
+  ScanSearch,
+  Palette,
+  LayoutTemplate,
+  Activity,
+  Wand2,
+  ExternalLink,
+  AlertTriangle,
+  Camera,
+  ChevronDown,
+  ChevronUp,
+  Loader2,
+  ImagePlus,
+} from "lucide-react";
+import type { AnalysisResult } from "@/lib/ai/schema";
+import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
+import {
+  UrlInputBar,
+  type AnalysisMode,
+  type AnalysisStage,
+} from "@/components/UrlInputBar";
+import { VisualDnaTab } from "@/components/tabs/VisualDnaTab";
+import { WireframeTab } from "@/components/tabs/WireframeTab";
+import { UxAuditTab } from "@/components/tabs/UxAuditTab";
+import { RedesignTab } from "@/components/tabs/RedesignTab";
+
+type TabId = "visual_dna" | "wireframe" | "ux_audit" | "redesign";
+
+interface ScreenshotPayload {
+  screenshot: string;
+  fullPageScreenshot?: string;
+  mimeType?: string;
+  title: string;
+  finalUrl: string;
+  warning?: {
+    code: string;
+    message: string;
+  };
+}
+
+const TABS: { id: TabId; label: string; icon: typeof Palette }[] = [
+  { id: "visual_dna", label: "DNA Visual", icon: Palette },
+  { id: "wireframe", label: "Wireframe", icon: LayoutTemplate },
+  { id: "ux_audit", label: "Auditoria UX", icon: Activity },
+  { id: "redesign", label: "Redesign Hero", icon: Wand2 },
+];
+
+export default function HomePage() {
+  const [activeTab, setActiveTab] = useState<TabId>("visual_dna");
+  const [mode, setMode] = useState<AnalysisMode>("fold");
+  const [previewVariant, setPreviewVariant] = useState<"hero" | "full">("hero");
+  const [stage, setStage] = useState<AnalysisStage>("idle");
+  const [statusMessage, setStatusMessage] = useState("");
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const [screenshotData, setScreenshotData] = useState<ScreenshotPayload | null>(null);
+  const [deterministic, setDeterministic] = useState<DeterministicAnalysis | null>(null);
+  const [aiResult, setAiResult] = useState<AnalysisResult | null>(null);
+  const [showPreview, setShowPreview] = useState(true);
+
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const bannerFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isLoading =
+    stage === "scraping" ||
+    stage === "screenshot" ||
+    stage === "deterministic" ||
+    stage === "analyzing_ai";
+
+  const handleCancel = useCallback(() => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setStage("idle");
+    setStatusMessage("");
+  }, []);
+
+  const handleSseBlock = useCallback((rawBlock: string) => {
+    const lines = rawBlock.split("\n");
+    let eventName = "message";
+    const dataLines: string[] = [];
+
+    for (const line of lines) {
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+
+    if (dataLines.length === 0) return;
+
+    let payload: unknown;
+    try {
+      payload = JSON.parse(dataLines.join("\n"));
+    } catch {
+      return;
+    }
+
+    if (eventName === "status") {
+      const data = payload as { status?: string; message?: string };
+      if (data.status === "scraping") {
+        setStage("scraping");
+      } else if (data.status === "analyzing_ai") {
+        setStage("analyzing_ai");
+      }
+      if (data.message) setStatusMessage(data.message);
+    } else if (eventName === "screenshot") {
+      const data = payload as ScreenshotPayload;
+      setScreenshotData(data);
+      setPreviewVariant("hero");
+      setShowPreview(true);
+      setStage("screenshot");
+      setStatusMessage("Captura Above the Fold concluída. Extraindo cores e fontes...");
+    } else if (eventName === "deterministic") {
+      const data = payload as DeterministicAnalysis;
+      setDeterministic(data);
+      setStage("deterministic");
+      setStatusMessage("DNA local extraído. Iniciando análise multimodal com Gemini...");
+    } else if (eventName === "ai_complete") {
+      const data = payload as AnalysisResult;
+      setAiResult(data);
+      setStage("complete");
+      setStatusMessage("Análise completa! Explore as 4 abas abaixo.");
+    } else if (eventName === "error") {
+      const data = payload as { message?: string };
+      setStage("error");
+      const msg = data.message || "Falha ao analisar a URL informada.";
+      setErrorMessage(msg);
+      setStatusMessage(msg);
+    }
+  }, []);
+
+  const handleAnalyze = useCallback(
+    async (url: string) => {
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      setErrorMessage(null);
+      setScreenshotData(null);
+      setDeterministic(null);
+      setAiResult(null);
+      setActiveTab("visual_dna");
+      setStage("scraping");
+      setStatusMessage("Conectando ao servidor e iniciando navegador headless...");
+
+      try {
+        const response = await fetch("/api/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url, mode }),
+          signal: controller.signal,
+        });
+
+        if (!response.body) {
+          throw new Error("Resposta do servidor não retornou um stream de eventos.");
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+          const blocks = buffer.split("\n\n");
+          buffer = blocks.pop() ?? "";
+
+          for (const block of blocks) {
+            if (block.trim()) {
+              handleSseBlock(block);
+            }
+          }
+        }
+
+        if (buffer.trim()) {
+          handleSseBlock(buffer);
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Erro de conexão ao executar a análise.";
+        setStage("error");
+        setErrorMessage(msg);
+        setStatusMessage(msg);
+      } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+      }
+    },
+    [handleSseBlock, mode]
+  );
+
+  const handleUploadImage = useCallback(
+    async (file: File, contextUrl?: string) => {
+      const allowedTypes = ["image/png", "image/jpeg", "image/webp"];
+      if (!allowedTypes.includes(file.type)) {
+        setStage("error");
+        const msg = "Formato não suportado. Envie uma imagem PNG, JPEG ou WebP.";
+        setErrorMessage(msg);
+        setStatusMessage(msg);
+        return;
+      }
+
+      if (file.size > 5 * 1024 * 1024) {
+        setStage("error");
+        const msg = "A imagem excede o limite máximo de 5 MB.";
+        setErrorMessage(msg);
+        setStatusMessage(msg);
+        return;
+      }
+
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      setErrorMessage(null);
+      setDeterministic(null);
+      setAiResult(null);
+      setActiveTab("visual_dna");
+      setShowPreview(true);
+      setStage("analyzing_ai");
+      setStatusMessage("Analisando print enviado manualmente com Gemini...");
+
+      try {
+        // Lê em base64 para exibir a prévia imediatamente na tela
+        const base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const result = typeof reader.result === "string" ? reader.result : "";
+            const commaIdx = result.indexOf(",");
+            resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+          };
+          reader.onerror = () => reject(new Error("Não foi possível ler o arquivo selecionado."));
+          reader.readAsDataURL(file);
+        });
+
+        setScreenshotData({
+          screenshot: base64,
+          mimeType: file.type,
+          title: file.name,
+          finalUrl: contextUrl || "Upload manual de screenshot",
+        });
+
+        const formData = new FormData();
+        formData.append("image", file);
+        if (contextUrl) {
+          formData.append("url", contextUrl);
+        }
+
+        const response = await fetch("/api/analyze-image", {
+          method: "POST",
+          body: formData,
+          signal: controller.signal,
+        });
+
+        const data = (await response.json()) as AnalysisResult & { error?: string };
+        if (!response.ok || data.error) {
+          throw new Error(data.error || "Falha ao analisar a imagem com a IA.");
+        }
+
+        setAiResult(data);
+        setStage("complete");
+        setStatusMessage("Análise visual do print concluída! Explore as 4 abas abaixo.");
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Erro ao processar a imagem enviada.";
+        setStage("error");
+        setErrorMessage(msg);
+        setStatusMessage(msg);
+      } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+      }
+    },
+    []
+  );
+
+  const handleBannerFileChange = useCallback(
+    (e: ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      handleUploadImage(file, screenshotData?.finalUrl);
+    },
+    [handleUploadImage, screenshotData?.finalUrl]
+  );
+
+  const hasAnyResults = Boolean(screenshotData || deterministic || aiResult);
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col">
+      {/* Header */}
+      <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-zinc-950/85 backdrop-blur-md">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 sm:px-6 py-3.5">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-400">
+              <ScanSearch className="h-5 w-5" />
+            </div>
+            <div>
+              <span className="text-base font-bold tracking-tight text-white">
+                Raio-X Web
+              </span>
+              <span className="ml-2 hidden sm:inline-block rounded-full border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-zinc-400">
+                1 URL → Ativos &amp; Insights
+              </span>
+            </div>
+          </div>
+
+          <div className="text-xs text-zinc-500 font-mono hidden sm:block">
+            Playwright · Gemini 3.5 Flash Lite · SSE
+          </div>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
+      </header>
+
+      {/* Main */}
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 py-8 sm:py-12 space-y-8">
+        {/* Hero / Input */}
+        <section className="mx-auto max-w-3xl text-center space-y-5">
+          <div className="space-y-2.5">
+            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
+              Engenharia Reversa de Sites em Segundos
+            </h1>
+            <p className="text-sm sm:text-base text-zinc-400">
+              Extraia tokens de cor, tipografia, wireframe estrutural, auditoria de UX e um
+              redesign interativo do Hero a partir de qualquer URL.
+            </p>
+          </div>
+
+          <UrlInputBar
+            onAnalyze={handleAnalyze}
+            onUploadImage={handleUploadImage}
+            onCancel={handleCancel}
+            mode={mode}
+            onModeChange={setMode}
+            stage={stage}
+            statusMessage={statusMessage}
+            isLoading={isLoading}
+          />
+        </section>
+
+        {/* Alerta de erro */}
+        {errorMessage && (
+          <div className="mx-auto max-w-3xl flex items-start gap-3 rounded-2xl border border-rose-500/30 bg-rose-950/25 p-4 text-sm text-rose-200">
+            <AlertTriangle className="h-5 w-5 shrink-0 text-rose-400 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-semibold text-rose-100">Não foi possível concluir a análise</p>
+              <p className="text-xs sm:text-sm text-rose-200/90">{errorMessage}</p>
+            </div>
+          </div>
+        )}
+
+        {/* Preview do site capturado + Navegação por 4 abas */}
+        {hasAnyResults && (
+          <section className="space-y-6">
+            {screenshotData && (
+              <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/60">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="truncate text-sm sm:text-base font-semibold text-white">
+                      {screenshotData.title || screenshotData.finalUrl}
+                    </div>
+                    {screenshotData.finalUrl.startsWith("http") ? (
+                      <a
+                        href={screenshotData.finalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-xs text-indigo-400 hover:text-indigo-300 truncate max-w-full"
+                      >
+                        <span className="truncate">{screenshotData.finalUrl}</span>
+                        <ExternalLink className="h-3 w-3 shrink-0" />
+                      </a>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400 truncate max-w-full">
+                        {screenshotData.finalUrl}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {aiResult ? (
+                      <>
+                        <span className="rounded-full border border-zinc-700 bg-zinc-950 px-3 py-1 text-xs font-medium text-zinc-300">
+                          {aiResult.metadata.detected_niche}
+                        </span>
+                        <span className="rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3 py-1 text-xs font-medium text-indigo-300">
+                          {aiResult.metadata.design_tone}
+                        </span>
+                      </>
+                    ) : (
+                      isLoading && (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3 py-1 text-xs font-medium text-indigo-200">
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                          Analisando com IA...
+                        </span>
+                      )
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowPreview((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800/80 px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:bg-zinc-700 cursor-pointer"
+                    >
+                      <Camera className="h-3.5 w-3.5 text-indigo-400" />
+                      {showPreview ? "Ocultar captura" : "Ver captura"}
+                      {showPreview ? (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {showPreview && (
+                  <div className="border-t border-zinc-800 bg-zinc-950/70 p-4 space-y-3">
+                    {screenshotData.fullPageScreenshot && (
+                      <div className="flex items-center justify-center gap-2">
+                        <div className="inline-flex rounded-xl border border-zinc-800 bg-zinc-900 p-1 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewVariant("hero")}
+                            className={`rounded-lg px-3 py-1 font-medium transition cursor-pointer ${
+                              previewVariant === "hero"
+                                ? "bg-indigo-500 text-white"
+                                : "text-zinc-400 hover:text-zinc-100"
+                            }`}
+                          >
+                            Hero (1440×900)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewVariant("full")}
+                            className={`rounded-lg px-3 py-1 font-medium transition cursor-pointer ${
+                              previewVariant === "full"
+                                ? "bg-indigo-500 text-white"
+                                : "text-zinc-400 hover:text-zinc-100"
+                            }`}
+                          >
+                            Página Completa
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div
+                      className={`mx-auto max-w-4xl overflow-hidden rounded-xl border border-zinc-800 shadow-lg shadow-black/40 ${
+                        previewVariant === "full" && screenshotData.fullPageScreenshot
+                          ? "max-h-[600px] overflow-y-auto"
+                          : ""
+                      }`}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={
+                          previewVariant === "full" && screenshotData.fullPageScreenshot
+                            ? `data:image/jpeg;base64,${screenshotData.fullPageScreenshot}`
+                            : `data:${screenshotData.mimeType || "image/jpeg"};base64,${screenshotData.screenshot}`
+                        }
+                        alt={
+                          previewVariant === "full" && screenshotData.fullPageScreenshot
+                            ? `Captura Página Completa de ${screenshotData.finalUrl}`
+                            : `Captura Above the Fold de ${screenshotData.finalUrl}`
+                        }
+                        className="w-full h-auto block object-cover object-top"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Aviso de Redirect / Login Wall / Anti-Bot */}
+            {screenshotData?.warning && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-950/25 px-4 py-3.5 text-sm text-amber-200">
+                <div className="flex items-start gap-3">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="text-xs sm:text-sm font-medium text-amber-100">
+                      Aviso de redirecionamento ou barreira de acesso
+                    </p>
+                    <p className="text-xs text-amber-200/90">
+                      {screenshotData.warning.message}
+                    </p>
+                  </div>
+                </div>
+                <div className="shrink-0">
+                  <input
+                    ref={bannerFileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleBannerFileChange}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    onClick={() => bannerFileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
+                  >
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    Enviar print real da página
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Barra de 4 abas */}
+            <div
+              role="tablist"
+              aria-label="Resultados da análise"
+              className="grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-1.5"
+            >
+              {TABS.map((tab) => {
+                const Icon = tab.icon;
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    role="tab"
+                    type="button"
+                    aria-selected={isActive}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`flex items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-medium transition-all cursor-pointer ${
+                      isActive
+                        ? "bg-indigo-500 text-white shadow-sm shadow-indigo-500/30"
+                        : "text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100"
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Conteúdo da aba ativa */}
+            <div role="tabpanel">
+              {activeTab === "visual_dna" && (
+                <VisualDnaTab
+                  visualDna={aiResult?.visual_dna}
+                  deterministic={deterministic}
+                  isAiLoading={isLoading}
+                />
+              )}
+              {activeTab === "wireframe" && (
+                <WireframeTab
+                  blocks={aiResult?.wireframe_blocks}
+                  metadata={aiResult?.metadata}
+                  isAiLoading={isLoading}
+                />
+              )}
+              {activeTab === "ux_audit" && (
+                <UxAuditTab
+                  uxAudit={aiResult?.ux_audit}
+                  isAiLoading={isLoading}
+                />
+              )}
+              {activeTab === "redesign" && (
+                <RedesignTab
+                  screenshotBase64={screenshotData?.screenshot}
+                  screenshotMimeType={screenshotData?.mimeType}
+                  redesignHero={aiResult?.redesign_hero}
+                  isAiLoading={isLoading}
+                />
+              )}
+            </div>
+          </section>
+        )}
       </main>
     </div>
   );

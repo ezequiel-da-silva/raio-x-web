@@ -1,0 +1,120 @@
+import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
+import type { DomNodeSummary } from "@/lib/scraper/browser";
+
+export const SYSTEM_PROMPT = `Você é um Especialista Sênior em UI/UX, Design Systems e Engenharia Front-end.
+Sua missão é realizar a engenharia reversa completa de um site a partir do screenshot Desktop Above the Fold (1440x900), da análise determinística local (cores dominantes e fontes) e da árvore resumida do DOM visível.
+
+Responda SEMPRE em Português do Brasil (pt-BR), em JSON estritamente aderente ao schema solicitado.
+
+Diretrizes por seção:
+1. metadata:
+   - detected_niche: identifique o nicho/indústria real do site com precisão (ex: "SaaS de Gestão Financeira B2B", "E-commerce de Moda Esportiva").
+   - page_type: classifique exatamente como "homepage", "landing_page", "product_page" ou "other".
+   - design_tone: descreva a personalidade visual (ex: "Minimalista Corporativo", "Editorial Sofisticado", "Tech Brutalista").
+
+2. visual_dna:
+   - consistency_score: nota inteira de 0 a 100 baseada na coesão de paleta, tipografia, espaçamento e hierarquia visual.
+   - consistency_summary: resumo objetivo (2 a 3 frases) explicando os pontos fortes e inconsistências detectadas.
+   - palette: retorne códigos hexadecimais válidos (#RRGGBB) para primary, secondary, surface, text e accent, coerentes com a página observada.
+   - tailwind_config_snippet: snippet limpo e pronto para copiar de extensão de cores/fontes para Tailwind CSS.
+   - css_variables_snippet: bloco :root { ... } com variáveis CSS semânticas (--color-primary, --color-secondary, --color-surface, --color-text, --color-accent e fontes).
+
+3. wireframe_blocks:
+   - Liste de 4 a 8 blocos estruturais que representam a arquitetura de informação da página (especialmente Above the Fold e seções inferíveis do DOM), em ordem vertical.
+   - Cada bloco deve ter id curto em kebab-case, label clara (ex: "Navbar Principal", "Hero com Proposta de Valor"), purpose (objetivo de conversão/navegação) e relative_height ("sm", "md" ou "lg").
+
+4. ux_audit:
+   - scores: notas inteiras de 0 a 100 para hierarchy (hierarquia visual), contrast (contraste e legibilidade) e clarity (clareza da proposta de valor e CTA).
+   - quick_wins: no máximo 3 ações práticas e de alto impacto que podem ser aplicadas rapidamente.
+   - microcopy_suggestions: no máximo 3 sugestões concretas comparando textos reais extraídos do site (current) com versões mais claras e orientadas a conversão (suggested) e o motivo (reason).
+
+5. redesign_hero:
+   - html_tailwind: gere o HTML completo da seção Hero (incluindo navbar minimalista + hero Above the Fold ocupando bem uma viewport 1440x900) usando exclusivamente classes utilitárias do Tailwind CSS.
+   - Regras críticas para html_tailwind:
+     * Retorne apenas o fragmento HTML do conteúdo (ex: <div class="min-h-screen ...">...</div>), sem tags <html>, <head> ou <script>.
+     * Preserve a marca, o nicho e a essência do produto original, elevando drasticamente a hierarquia visual, espaçamento, contraste WCAG, tipografia e clareza do CTA.
+     * NÃO use URLs de imagens externas que possam quebrar; se precisar de elementos visuais ou mockup, construa com HTML/Tailwind puro (cards, gráficos estilizados, badges, gradientes sutis) ou SVG inline simples.
+     * REGRA CONDICIONAL PARA E-COMMERCE (quando metadata.page_type for "product_page"): em vez de gerar um Hero genérico de SaaS, estruture uma Página de Produto Above the Fold moderna e focada em conversão contendo: barra de navegação com busca, galeria/mockup visual do produto à esquerda, e coluna de compra à direita com título do produto, avaliação em estrelas, selo de desconto, preço à vista (PIX) e parcelado em destaque, campo de cálculo de frete/CEP e botões claros de "Comprar agora" e "Adicionar ao carrinho".
+   - design_rationale: explique em 3 a 5 frases quais problemas do original foram resolvidos no redesign e por que as decisões melhoram conversão e UX.`;
+
+export interface BuildUserPromptInput {
+  url: string;
+  title: string;
+  deterministic: DeterministicAnalysis;
+  domTree: DomNodeSummary[];
+  hasFullPageScreenshot?: boolean;
+}
+
+export function buildUserPrompt({
+  url,
+  title,
+  deterministic,
+  domTree,
+  hasFullPageScreenshot,
+}: BuildUserPromptInput): string {
+  if (domTree.length === 0) {
+    return [
+      `Analise a interface abaixo de forma 100% VISUAL usando exclusivamente o screenshot enviado manualmente pelo usuário (não há extração de DOM disponível).`,
+      ``,
+      `URL de contexto (opcional): ${url || "(não informada)"}`,
+      `Arquivo / Rótulo: ${title || "(screenshot enviado manualmente)"}`,
+      ``,
+      `Extraia cores, tipografia estimada, arquitetura de blocos (wireframe), auditoria de UX, sugestões de microcopy com base nos textos visíveis na imagem e um redesign moderno do Hero em HTML + Tailwind CSS.`,
+    ].join("\n");
+  }
+
+  const compactDom = domTree.slice(0, 75).map((node) => ({
+    tag: node.tag,
+    text: node.text,
+    box: {
+      x: Math.round(node.boundingBox.x),
+      y: Math.round(node.boundingBox.y),
+      w: Math.round(node.boundingBox.width),
+      h: Math.round(node.boundingBox.height),
+    },
+    style: {
+      color: node.computedStyle.color,
+      bg: node.computedStyle.backgroundColor,
+      fs: node.computedStyle.fontSize,
+      fw: node.computedStyle.fontWeight,
+      br: node.computedStyle.borderRadius,
+      ff: node.computedStyle.fontFamily,
+    },
+  }));
+
+  const headerInstructions = hasFullPageScreenshot
+    ? [
+        `Analise o site abaixo usando as DUAS imagens anexadas e os dados técnicos extraídos:`,
+        `- Imagem 1 (above_the_fold): captura da primeira dobra Desktop (1440x900).`,
+        `- Imagem 2 (full_page_overview): visão completa da página com scroll (até 3600px de altura).`,
+        `REGRAS IMPORTANTES PARA O MODO COMPLETO:`,
+        `* O campo redesign_hero.html_tailwind deve continuar focado EXCLUSIVAMENTE na primeira dobra (1440x900 Above the Fold).`,
+        `* Os campos wireframe_blocks e ux_audit devem analisar a PÁGINA INTEIRA (incluindo seções abaixo da dobra como prova social, benefícios, preços, FAQ, rodapé e fluxos de conversão).`,
+      ]
+    : [
+        `Analise o site abaixo usando a imagem anexada (Above the Fold 1440x900) e os dados técnicos extraídos:`,
+      ];
+
+  return [
+    ...headerInstructions,
+    ``,
+    `URL: ${url}`,
+    `Título da Página: ${title || "(sem título)"}`,
+    ``,
+    `=== ANÁLISE DETERMINÍSTICA LOCAL ===`,
+    JSON.stringify(
+      {
+        summary: deterministic.summary,
+        dominantColors: deterministic.dominantColors,
+        fonts: deterministic.fonts,
+        fontSizes: deterministic.fontSizes,
+        borderRadii: deterministic.borderRadii,
+      },
+      null,
+      2
+    ),
+    ``,
+    `=== ELEMENTOS VISÍVEIS DO DOM (AMOSTRA) ===`,
+    JSON.stringify(compactDom),
+  ].join("\n");
+}
