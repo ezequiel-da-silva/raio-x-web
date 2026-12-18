@@ -42,6 +42,8 @@ export interface ScrapeResult {
   title: string;
   screenshotBase64: string;
   fullPageScreenshotBase64?: string;
+  pageSections?: string[];
+  mobileScreenshotBase64?: string;
   domTree: DomNodeSummary[];
   loadedFonts: string[];
   cleanupStats: CleanupStats;
@@ -311,11 +313,14 @@ export async function scrapePage(
     });
     const screenshotBase64 = screenshotBuffer.toString("base64");
 
-    // 2b. No modo "full", faz auto-scroll suave até 3000px para lazy-loading e captura visão completa
+    // 2b. No modo "full", faz auto-scroll suave até 6000px para lazy-loading, captura visão completa e até 5 faixas (chunks) de 1440×1200
     let fullPageScreenshotBase64: string | undefined;
+    let pageSections: string[] | undefined;
+    let mobileScreenshotBase64: string | undefined;
+
     if (mode === "full") {
-      const maxFullHeight = 3000;
-      const scrollStep = 800;
+      const maxFullHeight = 6000;
+      const scrollStep = 900;
 
       const totalHeight = await page.evaluate(() => {
         return Math.max(
@@ -331,7 +336,7 @@ export async function scrapePage(
           window.scrollTo({ top: pos, behavior: "instant" });
         }, y);
         lastScrolledY = y;
-        await page.waitForTimeout(250);
+        await page.waitForTimeout(220);
       }
 
       // Garante um passo final até targetScrollMax quando a página ultrapassa a primeira dobra
@@ -339,7 +344,7 @@ export async function scrapePage(
         await page.evaluate((pos) => {
           window.scrollTo({ top: pos, behavior: "instant" });
         }, targetScrollMax);
-        await page.waitForTimeout(350);
+        await page.waitForTimeout(300);
       }
 
       // Retorna ao topo e limpa novamente possíveis popups/banners que abriram no scroll
@@ -373,11 +378,38 @@ export async function scrapePage(
         },
       });
       fullPageScreenshotBase64 = fullBuffer.toString("base64");
+
+      // Captura até 5 faixas verticais (chunks) de 1440×1200 para leitura nítida no Gemini
+      const chunkHeight = 1200;
+      const maxChunks = 5;
+      const sections: string[] = [];
+      for (let i = 0; i < maxChunks; i += 1) {
+        const y = i * chunkHeight;
+        if (y >= clipHeight) break;
+        const h = Math.min(chunkHeight, clipHeight - y);
+        if (h < 200 && i > 0) break;
+
+        const chunkBuffer = await page.screenshot({
+          type: "jpeg",
+          quality: 58,
+          fullPage: true,
+          clip: {
+            x: 0,
+            y,
+            width: VIEWPORT.width,
+            height: h,
+          },
+        });
+        sections.push(chunkBuffer.toString("base64"));
+      }
+      if (sections.length > 0) {
+        pageSections = sections;
+      }
     }
 
     // 3. Coleta fontes carregadas e árvore leve de elementos visíveis com computedStyle
-    const maxNodesLimit = mode === "full" ? 240 : 200;
-    const maxHeightScanLimit = mode === "full" ? 3600 : 2600;
+    const maxNodesLimit = mode === "full" ? 280 : 200;
+    const maxHeightScanLimit = mode === "full" ? 6000 : 2600;
 
     const { domTree, loadedFonts, title } = await page.evaluate(
       ({ maxNodes, maxHeightScan }) => {
@@ -492,15 +524,31 @@ export async function scrapePage(
 
         if (rect.top <= foldHeight) {
           aboveFoldNodes.push(summary);
-        } else if (belowFoldNodes.length < maxNodes) {
+        } else if (belowFoldNodes.length < maxNodes * 4) {
           belowFoldNodes.push(summary);
         }
       }
 
-      const domTree = [
-        ...aboveFoldNodes,
-        ...belowFoldNodes.slice(0, Math.max(0, maxNodes - aboveFoldNodes.length)),
-      ];
+      // Amostragem estratificada de belowFoldNodes ao longo de toda a altura real (garantindo rodapé e seções inferiores)
+      const remainingSlots = Math.max(0, maxNodes - aboveFoldNodes.length);
+      let sampledBelow: DomNodeSummary[];
+      if (belowFoldNodes.length <= remainingSlots) {
+        sampledBelow = belowFoldNodes;
+      } else {
+        const sortedBelow = [...belowFoldNodes].sort(
+          (a, b) => a.boundingBox.y - b.boundingBox.y
+        );
+        const step = sortedBelow.length / remainingSlots;
+        sampledBelow = Array.from({ length: remainingSlots }, (_, idx) => {
+          const targetIdx = Math.min(
+            sortedBelow.length - 1,
+            Math.floor(idx * step)
+          );
+          return sortedBelow[targetIdx];
+        });
+      }
+
+      const domTree = [...aboveFoldNodes, ...sampledBelow];
 
       return {
         domTree,
@@ -510,6 +558,41 @@ export async function scrapePage(
     },
     { maxNodes: maxNodesLimit, maxHeightScan: maxHeightScanLimit }
     );
+
+    // 3b. No modo "full", captura screenshot Mobile real (390×844, altura até 3000px) para o comparador Mobile
+    if (mode === "full") {
+      try {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.evaluate(() => {
+          window.scrollTo({ top: 0, behavior: "instant" });
+        });
+        await page.waitForTimeout(300);
+        await page.evaluate(hideOverlaysBeforeScreenshot);
+
+        const mobileHeight = await page.evaluate(() => {
+          return Math.max(
+            document.body?.scrollHeight || 0,
+            document.documentElement?.scrollHeight || 0
+          );
+        });
+        const mobileClipHeight = Math.max(844, Math.min(mobileHeight, 3000));
+
+        const mobileBuffer = await page.screenshot({
+          type: "jpeg",
+          quality: 65,
+          fullPage: true,
+          clip: {
+            x: 0,
+            y: 0,
+            width: 390,
+            height: mobileClipHeight,
+          },
+        });
+        mobileScreenshotBase64 = mobileBuffer.toString("base64");
+      } catch {
+        // Fallback gracioso: se falhar captura mobile, o comparador usa o fallback rotulado
+      }
+    }
 
     // 4. Sanitiza o DOM (remove script, style, SVGs gigantes e data-*)
     const sanitizeStats = await page.evaluate(sanitizeDomInPage);
@@ -522,6 +605,8 @@ export async function scrapePage(
       title,
       screenshotBase64,
       fullPageScreenshotBase64,
+      pageSections,
+      mobileScreenshotBase64,
       domTree,
       loadedFonts,
       cleanupStats: {

@@ -6,6 +6,7 @@ import { Monitor, MoveHorizontal, Smartphone } from "lucide-react";
 interface BeforeAfterSliderProps {
   originalScreenshotBase64: string;
   fullPageScreenshotBase64?: string | null;
+  mobileScreenshotBase64?: string | null;
   originalScreenshotMimeType?: string;
   surfaceColor?: string;
   redesignHtmlTailwind: string;
@@ -13,7 +14,7 @@ interface BeforeAfterSliderProps {
 
 const VIRTUAL_WIDTH = 1440;
 const HERO_VIRTUAL_HEIGHT = 900;
-const FULL_VIRTUAL_HEIGHT = 3000;
+const FULL_VIRTUAL_HEIGHT = 3600;
 const MOBILE_WIDTH = 390;
 const MOBILE_HERO_HEIGHT = 680;
 const MOBILE_FULL_HEIGHT = 2400;
@@ -30,6 +31,7 @@ function sanitizeCssColor(color?: string): string {
 export function BeforeAfterSlider({
   originalScreenshotBase64,
   fullPageScreenshotBase64,
+  mobileScreenshotBase64,
   originalScreenshotMimeType = "image/jpeg",
   surfaceColor,
   redesignHtmlTailwind,
@@ -42,8 +44,10 @@ export function BeforeAfterSlider({
   const [deviceView, setDeviceView] = useState<"desktop" | "mobile">("desktop");
 
   const isScrollMode = Boolean(fullPageScreenshotBase64);
+  const hasRealMobileScreenshot = Boolean(mobileScreenshotBase64);
   const virtualHeight = isScrollMode ? FULL_VIRTUAL_HEIGHT : HERO_VIRTUAL_HEIGHT;
-  const mobileContentHeight = isScrollMode ? MOBILE_FULL_HEIGHT : MOBILE_HERO_HEIGHT;
+  const mobileContentHeight =
+    isScrollMode || hasRealMobileScreenshot ? MOBILE_FULL_HEIGHT : MOBILE_HERO_HEIGHT;
   const safeSurface = sanitizeCssColor(surfaceColor);
 
   useEffect(() => {
@@ -149,12 +153,20 @@ export function BeforeAfterSlider({
   );
 
   const scaledHeightPx = Math.round(virtualHeight * scale);
-  const activeOriginalSrc =
+  const desktopOriginalSrc =
     isScrollMode && fullPageScreenshotBase64
       ? `data:image/jpeg;base64,${fullPageScreenshotBase64}`
       : `data:${originalScreenshotMimeType};base64,${originalScreenshotBase64}`;
 
-  const renderSliderOverlay = () => (
+  const mobileOriginalSrc = mobileScreenshotBase64
+    ? `data:image/jpeg;base64,${mobileScreenshotBase64}`
+    : desktopOriginalSrc;
+
+  const isMobileFallback = deviceView === "mobile" && !hasRealMobileScreenshot;
+  const leftBadgeLabel = isMobileFallback ? "Original (Desktop)" : "Antes · Original";
+  const rightBadgeLabel = isMobileFallback ? "Redesign (Mobile)" : "Depois · Redesign IA";
+
+  const renderSliderOverlay = (compact: boolean) => (
     <div
       role="slider"
       tabIndex={0}
@@ -174,8 +186,12 @@ export function BeforeAfterSlider({
       className="absolute top-0 bottom-0 z-30 -translate-x-1/2 cursor-ew-resize touch-none select-none focus:outline-none group"
     >
       <div className="h-full w-0.5 bg-white shadow-[0_0_10px_rgba(0,0,0,0.85)]" />
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-indigo-600 text-white shadow-[0_0_0_1px_rgba(0,0,0,0.45),0_4px_16px_rgba(0,0,0,0.55)] transition group-hover:scale-110 group-hover:bg-indigo-500 group-focus-visible:ring-2 group-focus-visible:ring-indigo-300">
-        <MoveHorizontal className="h-4 w-4" />
+      <div
+        className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center rounded-full border-2 border-white bg-indigo-600 text-white shadow-[0_0_0_1px_rgba(0,0,0,0.45),0_4px_16px_rgba(0,0,0,0.55)] transition group-hover:scale-110 group-hover:bg-indigo-500 group-focus-visible:ring-2 group-focus-visible:ring-indigo-300 ${
+          compact ? "h-8 w-8" : "h-10 w-10"
+        }`}
+      >
+        <MoveHorizontal className={compact ? "h-3.5 w-3.5" : "h-4 w-4"} />
       </div>
     </div>
   );
@@ -183,13 +199,21 @@ export function BeforeAfterSlider({
   return (
     <div className="space-y-2.5">
       {/* Barra superior externa com rótulos + seletor Desktop / Mobile + porcentagem */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3.5 py-2">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-950 px-2.5 py-0.5 text-xs font-medium text-zinc-100">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900/70 ${
+          deviceView === "mobile" ? "px-3 py-1.5" : "px-3.5 py-2"
+        }`}
+      >
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-950 font-medium text-zinc-100 ${
+            deviceView === "mobile" ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-0.5 text-xs"
+          }`}
+        >
           <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
-          Antes · Original
+          {leftBadgeLabel}
         </span>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <div
             role="group"
             aria-label="Alternar visualização Desktop ou Mobile"
@@ -221,14 +245,22 @@ export function BeforeAfterSlider({
             </button>
           </div>
 
-          <span className="font-mono text-[11px] text-zinc-400">
+          <span
+            className={`font-mono text-zinc-400 ${
+              deviceView === "mobile" ? "text-[10px]" : "text-[11px]"
+            }`}
+          >
             Original {Math.round(position)}% · Redesign {Math.round(100 - position)}%
           </span>
         </div>
 
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/35 bg-indigo-950/70 px-2.5 py-0.5 text-xs font-medium text-indigo-200">
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full border border-indigo-500/35 bg-indigo-950/70 font-medium text-indigo-200 ${
+            deviceView === "mobile" ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-0.5 text-xs"
+          }`}
+        >
           <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" />
-          Depois · Redesign IA
+          {rightBadgeLabel}
         </span>
       </div>
 
@@ -249,7 +281,7 @@ export function BeforeAfterSlider({
               <span>390px</span>
             </div>
 
-            {/* Área visível do smartphone com divisor fixo e conteúdo rolável */}
+            {/* Área visível do smartphone com divisor compacto fixo e conteúdo rolável */}
             <div className="relative h-[680px] w-full overflow-hidden">
               <div
                 ref={scrollFrameRef}
@@ -281,15 +313,19 @@ export function BeforeAfterSlider({
                     />
                   </div>
 
-                  {/* Camada superior recortada (Esquerda / Antes): Screenshot Original */}
+                  {/* Camada superior recortada (Esquerda / Antes): Screenshot Mobile Real (ou fallback Desktop) */}
                   <div
                     className="absolute inset-0 pointer-events-none"
                     style={{ clipPath: `inset(0 ${100 - position}% 0 0)` }}
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src={activeOriginalSrc}
-                      alt="Captura original do site analisado (comparação mobile)"
+                      src={mobileOriginalSrc}
+                      alt={
+                        hasRealMobileScreenshot
+                          ? "Captura mobile original (390px) do site analisado"
+                          : "Captura original desktop (fallback para comparação mobile)"
+                      }
                       draggable={false}
                       className="h-full w-full object-cover object-top"
                     />
@@ -297,11 +333,13 @@ export function BeforeAfterSlider({
                 </div>
               </div>
 
-              {renderSliderOverlay()}
+              {renderSliderOverlay(true)}
             </div>
           </div>
           <p className="mt-3 text-center font-mono text-[11px] text-zinc-500">
-            Arraste o divisor para comparar Original vs. Redesign em 390px · role dentro do smartphone
+            {hasRealMobileScreenshot
+              ? "Comparando captura Mobile real (390px) vs. Redesign Mobile · role dentro do smartphone"
+              : "Sem captura mobile nativa nesta análise · exibindo Original (Desktop) vs. Redesign (Mobile)"}
           </p>
         </div>
       ) : (
@@ -350,7 +388,7 @@ export function BeforeAfterSlider({
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={activeOriginalSrc}
+                  src={desktopOriginalSrc}
                   alt="Captura original do site analisado"
                   draggable={false}
                   className="h-full w-full object-cover object-top"
@@ -359,7 +397,7 @@ export function BeforeAfterSlider({
             </div>
           </div>
 
-          {renderSliderOverlay()}
+          {renderSliderOverlay(false)}
         </div>
       )}
     </div>

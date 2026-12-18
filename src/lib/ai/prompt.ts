@@ -59,6 +59,7 @@ export interface BuildUserPromptInput {
   deterministic: DeterministicAnalysis;
   domTree: DomNodeSummary[];
   hasFullPageScreenshot?: boolean;
+  pageSectionCount?: number;
 }
 
 function selectDomSample(
@@ -69,12 +70,12 @@ function selectDomSample(
     return domTree.slice(0, 75);
   }
 
-  const aboveFold = domTree.filter((node) => node.boundingBox.y <= 900).slice(0, 45);
+  const aboveFold = domTree.filter((node) => node.boundingBox.y <= 900).slice(0, 40);
   const belowFoldPool = domTree
-    .filter((node) => node.boundingBox.y > 900 && node.boundingBox.y <= 3600)
+    .filter((node) => node.boundingBox.y > 900 && node.boundingBox.y <= 6000)
     .sort((a, b) => a.boundingBox.y - b.boundingBox.y);
 
-  const maxBelow = 45;
+  const maxBelow = 55;
   let belowFold: DomNodeSummary[];
   if (belowFoldPool.length <= maxBelow) {
     belowFold = belowFoldPool;
@@ -98,6 +99,7 @@ export function buildUserPrompt({
   deterministic,
   domTree,
   hasFullPageScreenshot,
+  pageSectionCount = 0,
 }: BuildUserPromptInput): string {
   if (domTree.length === 0) {
     return [
@@ -132,12 +134,14 @@ export function buildUserPrompt({
 
   const headerInstructions = hasFullPageScreenshot
     ? [
-        `Analise o site abaixo usando as DUAS imagens anexadas e os dados técnicos extraídos:`,
-        `- Imagem 1 (above_the_fold): captura da primeira dobra Desktop (1440x900).`,
-        `- Imagem 2 (full_page_overview): visão completa da página com scroll (até 3600px de altura).`,
+        pageSectionCount > 0
+          ? `Analise o site abaixo usando as ${pageSectionCount} FAIXAS VERTICAIS SEQUENCIAIS anexadas (Seção 1 até Seção ${pageSectionCount}, cada uma com 1440×1200px, do topo ao rodapé) e os dados técnicos extraídos:`
+          : `Analise o site abaixo usando as DUAS imagens anexadas (Above the Fold 1440×900 + Página Completa com scroll) e os dados técnicos extraídos:`,
         `REGRAS IMPORTANTES PARA O MODO COMPLETO (mode === "full"):`,
-        `* O campo redesign_hero.html_tailwind DEVE conter no mínimo 5 blocos HTML distintos em sequência (1. <header> + <section> Hero; 2. <section> Prova Social/Logos; 3. <section> Grade de Recursos/Soluções com mínimo 3 cards em desktop; 4. <section> Diferenciais/IA; 5. <section> CTA Final + <footer> completo com colunas de links), com espaçamento vertical realista (py-16/py-24), usando 100% do mesmo idioma da página original e classes responsivas Tailwind (md:, lg:). Não pare após a Hero.`,
-        `* Os campos wireframe_blocks e ux_audit devem analisar a PÁGINA INTEIRA (incluindo seções abaixo da dobra como prova social, benefícios, preços, FAQ, rodapé e fluxos de conversão).`,
+        `* Percorra TODAS as seções recebidas em ordem vertical, do <header> ao <footer>, sem omitir blocos intermediários.`,
+        `* O campo wireframe_blocks deve mapear a arquitetura completa de todas as seções visíveis nas faixas recebidas (incluindo prova social, recursos, diferenciais, preços/FAQ se existirem e rodapé).`,
+        `* O campo redesign_hero.html_tailwind DEVE conter no mínimo 5 blocos HTML distintos em sequência (1. <header> + <section> Hero; 2. <section> Prova Social/Logos; 3. <section> Grade de Recursos/Soluções com mínimo 3 cards em desktop; 4. <section> Diferenciais/IA; 5. <section> CTA Final + <footer> completo com colunas de links), acompanhando todas as seções recebidas, com espaçamento vertical realista (py-16/py-24), usando 100% do mesmo idioma da página original e classes responsivas Tailwind (md:, lg:). Não pare após a Hero.`,
+        `* O campo ux_audit deve analisar a PÁGINA INTEIRA (incluindo seções abaixo da dobra, fluxos de conversão e rodapé).`,
       ]
     : [
         `Analise o site abaixo usando a imagem anexada (Above the Fold 1440x900) e os dados técnicos extraídos:`,

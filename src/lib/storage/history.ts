@@ -12,6 +12,7 @@ export interface SavedAnalysis {
   screenshot: string;
   mimeType?: string;
   fullPageScreenshot?: string;
+  mobileScreenshot?: string;
   deterministic?: DeterministicAnalysis;
   result: AnalysisResult;
 }

@@ -52,6 +52,7 @@ export interface AnalyzeWithGeminiInput extends BuildUserPromptInput {
   screenshotBase64: string;
   screenshotMimeType?: SupportedImageMimeType;
   fullPageScreenshotBase64?: string;
+  pageSections?: string[];
 }
 
 function extractJsonPayload(rawText: string): unknown {
@@ -69,31 +70,51 @@ export async function analyzeWithGemini(
   input: AnalyzeWithGeminiInput
 ): Promise<AnalysisResult> {
   const ai = getGeminiClient();
+  const hasSections = Boolean(input.pageSections && input.pageSections.length > 0);
+  const isFullAnalysis = Boolean(input.fullPageScreenshotBase64 || hasSections);
+
   const userPrompt = buildUserPrompt({
     ...input,
-    hasFullPageScreenshot: Boolean(input.fullPageScreenshotBase64),
+    hasFullPageScreenshot: isFullAnalysis,
+    pageSectionCount: input.pageSections?.length ?? 0,
   });
   const responseJsonSchema = z.toJSONSchema(AnalysisResultSchema);
 
   const parts: Array<
     | { inlineData: { mimeType: string; data: string } }
     | { text: string }
-  > = [
-    {
+  > = [];
+
+  if (hasSections && input.pageSections) {
+    input.pageSections.forEach((sectionBase64, idx) => {
+      const startY = idx * 1200;
+      const endY = (idx + 1) * 1200;
+      parts.push({
+        text: `Seção ${idx + 1} de ${input.pageSections!.length} (faixa vertical ${startY}px–${endY}px):`,
+      });
+      parts.push({
+        inlineData: {
+          mimeType: "image/jpeg",
+          data: sectionBase64,
+        },
+      });
+    });
+  } else {
+    parts.push({
       inlineData: {
         mimeType: input.screenshotMimeType ?? "image/jpeg",
         data: input.screenshotBase64,
       },
-    },
-  ];
-
-  if (input.fullPageScreenshotBase64) {
-    parts.push({
-      inlineData: {
-        mimeType: "image/jpeg",
-        data: input.fullPageScreenshotBase64,
-      },
     });
+
+    if (input.fullPageScreenshotBase64) {
+      parts.push({
+        inlineData: {
+          mimeType: "image/jpeg",
+          data: input.fullPageScreenshotBase64,
+        },
+      });
+    }
   }
 
   parts.push({ text: userPrompt });
@@ -121,7 +142,7 @@ export async function analyzeWithGemini(
             responseMimeType: "application/json",
             responseJsonSchema,
             temperature: 0.35,
-            ...(input.fullPageScreenshotBase64 ? { maxOutputTokens: 8192 } : {}),
+            ...(isFullAnalysis ? { maxOutputTokens: 8192 } : {}),
           },
         });
         break;

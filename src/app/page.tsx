@@ -42,6 +42,7 @@ type TabId = "visual_dna" | "wireframe" | "ux_audit" | "redesign";
 interface ScreenshotPayload {
   screenshot: string;
   fullPageScreenshot?: string;
+  mobileScreenshot?: string;
   mimeType?: string;
   title: string;
   finalUrl: string;
@@ -173,6 +174,7 @@ export default function HomePage() {
           screenshot: shot.screenshot,
           mimeType: shot.mimeType,
           fullPageScreenshot: shot.fullPageScreenshot,
+          mobileScreenshot: shot.mobileScreenshot,
           deterministic: latestDeterministicRef.current ?? undefined,
           result: data,
         }).then(() => refreshHistory());
@@ -368,6 +370,7 @@ export default function HomePage() {
       screenshot: saved.screenshot,
       mimeType: saved.mimeType,
       fullPageScreenshot: saved.fullPageScreenshot,
+      mobileScreenshot: saved.mobileScreenshot,
       title: saved.title,
       finalUrl: saved.url,
     });
@@ -600,7 +603,7 @@ export default function HomePage() {
                   <div className="border-t border-zinc-800 bg-zinc-950/70 p-4 space-y-3">
                     {screenshotData.fullPageScreenshot && (
                       <p className="text-center text-[11px] font-mono text-zinc-500">
-                        Visualizando Página Completa (1440×3000) · role dentro da moldura para inspecionar
+                        Visualizando Página Completa (até 1440×6000) · role dentro da moldura para inspecionar
                       </p>
                     )}
 
@@ -729,6 +732,7 @@ export default function HomePage() {
                 <RedesignTab
                   screenshotBase64={screenshotData?.screenshot}
                   fullPageScreenshotBase64={screenshotData?.fullPageScreenshot}
+                  mobileScreenshotBase64={screenshotData?.mobileScreenshot}
                   screenshotMimeType={screenshotData?.mimeType}
                   surfaceColor={aiResult?.visual_dna.palette.surface}
                   redesignHero={aiResult?.redesign_hero}

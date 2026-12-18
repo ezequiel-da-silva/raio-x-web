@@ -9,6 +9,7 @@ import { formatCodeSnippet } from "@/utils/formatCode";
 interface RedesignTabProps {
   screenshotBase64?: string | null;
   fullPageScreenshotBase64?: string | null;
+  mobileScreenshotBase64?: string | null;
   screenshotMimeType?: string;
   surfaceColor?: string;
   redesignHero?: AnalysisResult["redesign_hero"];
@@ -18,6 +19,7 @@ interface RedesignTabProps {
 export function RedesignTab({
   screenshotBase64,
   fullPageScreenshotBase64,
+  mobileScreenshotBase64,
   screenshotMimeType = "image/jpeg",
   surfaceColor,
   redesignHero,
@@ -67,6 +69,7 @@ export function RedesignTab({
       <BeforeAfterSlider
         originalScreenshotBase64={screenshotBase64}
         fullPageScreenshotBase64={fullPageScreenshotBase64}
+        mobileScreenshotBase64={mobileScreenshotBase64}
         originalScreenshotMimeType={screenshotMimeType}
         surfaceColor={surfaceColor}
         redesignHtmlTailwind={redesignHero.html_tailwind}
