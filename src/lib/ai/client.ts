@@ -7,8 +7,27 @@ import {
   type BuildUserPromptInput,
 } from "./prompt";
 
-const GEMINI_MODEL =
+const PRIMARY_GEMINI_MODEL =
   process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+
+const DEFAULT_FALLBACK_MODELS = [
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+];
+
+function getGeminiModelChain(): string[] {
+  const envFallbacks = (process.env.GEMINI_FALLBACK_MODELS ?? "")
+    .split(",")
+    .map((m) => m.trim())
+    .filter(Boolean);
+
+  const candidates = [
+    PRIMARY_GEMINI_MODEL,
+    ...(envFallbacks.length > 0 ? envFallbacks : DEFAULT_FALLBACK_MODELS),
+  ];
+
+  return Array.from(new Set(candidates));
+}
 
 let cachedClient: GoogleGenAI | null = null;
 
@@ -79,42 +98,72 @@ export async function analyzeWithGemini(
 
   parts.push({ text: userPrompt });
 
+  const modelChain = getGeminiModelChain();
   let response;
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    try {
-      response = await ai.models.generateContent({
-        model: GEMINI_MODEL,
-        contents: [
-          {
-            role: "user",
-            parts,
-          },
-        ],
-        config: {
-          systemInstruction: SYSTEM_PROMPT,
-          responseMimeType: "application/json",
-          responseJsonSchema,
-          temperature: 0.35,
-        },
-      });
-      break;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const isTransient503 =
-        msg.includes("503") ||
-        msg.includes("UNAVAILABLE") ||
-        msg.toLowerCase().includes("high demand") ||
-        msg.toLowerCase().includes("overloaded");
+  let lastError: unknown;
 
-      if (isTransient503 && attempt < 2) {
-        await new Promise((resolve) => setTimeout(resolve, 1800));
-        continue;
+  for (let modelIdx = 0; modelIdx < modelChain.length; modelIdx += 1) {
+    const modelName = modelChain[modelIdx];
+    const hasNextModel = modelIdx < modelChain.length - 1;
+
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        response = await ai.models.generateContent({
+          model: modelName,
+          contents: [
+            {
+              role: "user",
+              parts,
+            },
+          ],
+          config: {
+            systemInstruction: SYSTEM_PROMPT,
+            responseMimeType: "application/json",
+            responseJsonSchema,
+            temperature: 0.35,
+          },
+        });
+        break;
+      } catch (err) {
+        lastError = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        const lower = msg.toLowerCase();
+
+        const isTransient503 =
+          msg.includes("503") ||
+          msg.includes("UNAVAILABLE") ||
+          lower.includes("high demand") ||
+          lower.includes("overloaded");
+
+        const isQuotaOrUnavailableModel =
+          msg.includes("429") ||
+          msg.includes("RESOURCE_EXHAUSTED") ||
+          lower.includes("quota") ||
+          lower.includes("rate limit") ||
+          msg.includes("404") ||
+          lower.includes("not found");
+
+        if (isTransient503 && attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          continue;
+        }
+
+        if ((isTransient503 || isQuotaOrUnavailableModel) && hasNextModel) {
+          console.warn(
+            `[Gemini] Modelo "${modelName}" falhou (${msg.slice(0, 120)}). Tentando fallback "${modelChain[modelIdx + 1]}"...`
+          );
+          break;
+        }
+
+        throw err;
       }
-      throw err;
     }
+
+    if (response) break;
   }
 
   if (!response) {
+    if (lastError) throw lastError;
     throw new Error("Não foi possível obter resposta do modelo Gemini.");
   }
 

@@ -1,11 +1,15 @@
 "use client";
 
-import { LayoutTemplate, Layers } from "lucide-react";
+import { useState } from "react";
+import { LayoutTemplate, Layers, Columns2, Rows3 } from "lucide-react";
 import type { AnalysisResult, WireframeBlock } from "@/lib/ai/schema";
 
 interface WireframeTabProps {
   blocks?: AnalysisResult["wireframe_blocks"];
   metadata?: AnalysisResult["metadata"];
+  screenshotBase64?: string | null;
+  fullPageScreenshotBase64?: string | null;
+  screenshotMimeType?: string;
   isAiLoading?: boolean;
 }
 
@@ -170,7 +174,16 @@ function BlockSkeleton({ block }: { block: WireframeBlock }) {
   );
 }
 
-export function WireframeTab({ blocks, metadata, isAiLoading }: WireframeTabProps) {
+export function WireframeTab({
+  blocks,
+  metadata,
+  screenshotBase64,
+  fullPageScreenshotBase64,
+  screenshotMimeType = "image/jpeg",
+  isAiLoading,
+}: WireframeTabProps) {
+  const [viewMode, setViewMode] = useState<"split" | "wireframe">("split");
+
   if (!blocks) {
     return (
       <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-4 animate-tab-enter">
@@ -220,9 +233,9 @@ export function WireframeTab({ blocks, metadata, isAiLoading }: WireframeTabProp
         </div>
       )}
 
-      {/* Moldura de browser simulando o esqueleto da página */}
+      {/* Moldura de browser simulando o esqueleto da página (com visão Lado a Lado opcional) */}
       <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/50">
-        <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900 px-4 py-3">
           <div className="flex items-center gap-2">
             <span className="h-2.5 w-2.5 rounded-full bg-zinc-700" />
             <span className="h-2.5 w-2.5 rounded-full bg-zinc-700" />
@@ -232,41 +245,120 @@ export function WireframeTab({ blocks, metadata, isAiLoading }: WireframeTabProp
               Esqueleto Estrutural ({blocks.length} blocos)
             </span>
           </div>
-          <span className="font-mono text-[11px] text-zinc-500">1440px Desktop</span>
+
+          <div className="flex items-center gap-2">
+            {screenshotBase64 && (
+              <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setViewMode("split")}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
+                    viewMode === "split"
+                      ? "bg-indigo-500 text-white"
+                      : "text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  <Columns2 className="h-3 w-3" />
+                  Lado a Lado
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("wireframe")}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
+                    viewMode === "wireframe"
+                      ? "bg-indigo-500 text-white"
+                      : "text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  <Rows3 className="h-3 w-3" />
+                  Apenas Wireframe
+                </button>
+              </div>
+            )}
+            <span className="font-mono text-[11px] text-zinc-500 hidden sm:inline">
+              1440px Desktop
+            </span>
+          </div>
         </div>
 
-        <div className="mx-auto max-w-4xl space-y-3 p-5 sm:p-6">
-          {blocks.map((block, index) => (
-            <div
-              key={`${block.id}-${index}`}
-              className={`relative flex flex-col justify-between rounded-xl border border-dashed border-zinc-600/80 bg-zinc-800/45 p-4 sm:p-5 transition hover:border-zinc-500 hover:bg-zinc-800/65 ${HEIGHT_CLASSES[block.relative_height]}`}
-            >
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-6 w-6 items-center justify-center rounded-md bg-zinc-700/80 font-mono text-xs font-semibold text-zinc-200">
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
-                  <h4 className="text-sm sm:text-base font-semibold text-zinc-100">
-                    {block.label}
-                  </h4>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="rounded-md bg-zinc-900/80 px-2 py-0.5 font-mono text-[11px] text-zinc-400">
-                    #{block.id}
-                  </span>
-                  <span className="rounded-md border border-zinc-700 bg-zinc-900/60 px-2 py-0.5 text-[11px] font-medium text-zinc-300">
-                    {HEIGHT_LABELS[block.relative_height]}
-                  </span>
-                </div>
+        <div
+          className={
+            viewMode === "split" && screenshotBase64
+              ? "grid grid-cols-1 lg:grid-cols-12 gap-5 p-5 sm:p-6 items-start"
+              : "mx-auto max-w-4xl space-y-3 p-5 sm:p-6"
+          }
+        >
+          {/* Coluna Esquerda: Site Atual */}
+          {viewMode === "split" && screenshotBase64 && (
+            <div className="lg:col-span-5 space-y-2 lg:sticky lg:top-20">
+              <div className="flex items-center justify-between text-[11px] text-zinc-400 px-1">
+                <span className="font-semibold text-zinc-200">Versão Atual</span>
+                <span className="font-mono text-zinc-500">
+                  {fullPageScreenshotBase64 ? "Página Completa (role)" : "Above the Fold"}
+                </span>
               </div>
-
-              <BlockSkeleton block={block} />
-
-              <p className="text-xs sm:text-sm leading-relaxed text-zinc-300">
-                {block.purpose}
-              </p>
+              <div className="max-h-[680px] overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-950 shadow-lg shadow-black/40">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={
+                    fullPageScreenshotBase64
+                      ? `data:image/jpeg;base64,${fullPageScreenshotBase64}`
+                      : `data:${screenshotMimeType};base64,${screenshotBase64}`
+                  }
+                  alt="Versão atual da página para comparação com o wireframe"
+                  className="w-full h-auto block object-cover object-top"
+                />
+              </div>
             </div>
-          ))}
+          )}
+
+          {/* Coluna Direita (ou Full): Blocos do Wireframe */}
+          <div
+            className={
+              viewMode === "split" && screenshotBase64
+                ? "lg:col-span-7 space-y-3"
+                : "space-y-3"
+            }
+          >
+            {viewMode === "split" && screenshotBase64 && (
+              <div className="flex items-center justify-between text-[11px] text-zinc-400 px-1">
+                <span className="font-semibold text-zinc-200">Arquitetura em Wireframe</span>
+                <span className="font-mono text-zinc-500">{blocks.length} seções</span>
+              </div>
+            )}
+
+            {blocks.map((block, index) => (
+              <div
+                key={`${block.id}-${index}`}
+                className={`relative flex flex-col justify-between rounded-xl border border-dashed border-zinc-600/80 bg-zinc-800/45 p-4 sm:p-5 transition hover:border-zinc-500 hover:bg-zinc-800/65 ${HEIGHT_CLASSES[block.relative_height]}`}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-md bg-zinc-700/80 font-mono text-xs font-semibold text-zinc-200">
+                      {String(index + 1).padStart(2, "0")}
+                    </span>
+                    <h4 className="text-sm sm:text-base font-semibold text-zinc-100">
+                      {block.label}
+                    </h4>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-md bg-zinc-900/80 px-2 py-0.5 font-mono text-[11px] text-zinc-400">
+                      #{block.id}
+                    </span>
+                    <span className="rounded-md border border-zinc-700 bg-zinc-900/60 px-2 py-0.5 text-[11px] font-medium text-zinc-300">
+                      {HEIGHT_LABELS[block.relative_height]}
+                    </span>
+                  </div>
+                </div>
+
+                <BlockSkeleton block={block} />
+
+                <p className="text-xs sm:text-sm leading-relaxed text-zinc-300">
+                  {block.purpose}
+                </p>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     </div>

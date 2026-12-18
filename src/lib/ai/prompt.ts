@@ -126,7 +126,7 @@ export function buildUserPrompt({
         `- Imagem 1 (above_the_fold): captura da primeira dobra Desktop (1440x900).`,
         `- Imagem 2 (full_page_overview): visão completa da página com scroll (até 3600px de altura).`,
         `REGRAS IMPORTANTES PARA O MODO COMPLETO:`,
-        `* O campo redesign_hero.html_tailwind deve continuar focado EXCLUSIVAMENTE na primeira dobra (1440x900 Above the Fold).`,
+        `* O campo redesign_hero.html_tailwind deve gerar um redesign contínuo e moderno da página inteira (Navbar + Hero Above the Fold + 2 a 3 seções principais abaixo da dobra coerentes com a página original, como Prova Social/Logos, Grade de Soluções/Benefícios e CTA Final/Rodapé), formatado em múltiplas linhas.`,
         `* Os campos wireframe_blocks e ux_audit devem analisar a PÁGINA INTEIRA (incluindo seções abaixo da dobra como prova social, benefícios, preços, FAQ, rodapé e fluxos de conversão).`,
       ]
     : [

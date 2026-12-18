@@ -8,6 +8,7 @@ import { formatCodeSnippet } from "@/utils/formatCode";
 
 interface RedesignTabProps {
   screenshotBase64?: string | null;
+  fullPageScreenshotBase64?: string | null;
   screenshotMimeType?: string;
   redesignHero?: AnalysisResult["redesign_hero"];
   isAiLoading?: boolean;
@@ -15,6 +16,7 @@ interface RedesignTabProps {
 
 export function RedesignTab({
   screenshotBase64,
+  fullPageScreenshotBase64,
   screenshotMimeType = "image/jpeg",
   redesignHero,
   isAiLoading,
@@ -59,6 +61,7 @@ export function RedesignTab({
       {/* Comparador Interativo Antes / Depois */}
       <BeforeAfterSlider
         originalScreenshotBase64={screenshotBase64}
+        fullPageScreenshotBase64={fullPageScreenshotBase64}
         originalScreenshotMimeType={screenshotMimeType}
         redesignHtmlTailwind={redesignHero.html_tailwind}
       />

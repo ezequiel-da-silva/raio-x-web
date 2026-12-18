@@ -311,10 +311,10 @@ export async function scrapePage(
     });
     const screenshotBase64 = screenshotBuffer.toString("base64");
 
-    // 2b. No modo "full", faz auto-scroll suave até 3600px para lazy-loading e captura visão completa
+    // 2b. No modo "full", faz auto-scroll suave até 3000px para lazy-loading e captura visão completa
     let fullPageScreenshotBase64: string | undefined;
     if (mode === "full") {
-      const maxFullHeight = 3600;
+      const maxFullHeight = 3000;
       const scrollStep = 800;
 
       const totalHeight = await page.evaluate(() => {
@@ -363,7 +363,7 @@ export async function scrapePage(
 
       const fullBuffer = await page.screenshot({
         type: "jpeg",
-        quality: 60,
+        quality: 50,
         fullPage: true,
         clip: {
           x: 0,

@@ -55,7 +55,7 @@ const TABS: { id: TabId; label: string; icon: typeof Palette }[] = [
   { id: "visual_dna", label: "DNA Visual", icon: Palette },
   { id: "wireframe", label: "Wireframe", icon: LayoutTemplate },
   { id: "ux_audit", label: "Auditoria UX", icon: Activity },
-  { id: "redesign", label: "Redesign Hero", icon: Wand2 },
+  { id: "redesign", label: "Redesign", icon: Wand2 },
 ];
 
 export default function HomePage() {
@@ -504,9 +504,29 @@ export default function HomePage() {
         {errorMessage && (
           <div className="mx-auto max-w-3xl flex items-start gap-3 rounded-2xl border border-rose-500/30 bg-rose-950/25 p-4 text-sm text-rose-200">
             <AlertTriangle className="h-5 w-5 shrink-0 text-rose-400 mt-0.5" />
-            <div className="space-y-1">
-              <p className="font-semibold text-rose-100">Não foi possível concluir a análise</p>
+            <div className="flex-1 space-y-1.5">
+              <p className="font-semibold text-rose-100">
+                {deterministic
+                  ? "Análise de IA indisponível no momento (modo parcial ativo)"
+                  : "Não foi possível concluir a análise"}
+              </p>
               <p className="text-xs sm:text-sm text-rose-200/90">{errorMessage}</p>
+              {deterministic && (
+                <p className="text-xs text-rose-200/75">
+                  A captura de tela e o <strong className="text-rose-100">DNA Visual</strong> (cores, tipografia e border-radius) já foram extraídos e estão disponíveis abaixo.
+                </p>
+              )}
+              {screenshotData?.finalUrl && !isLoading && (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleAnalyze(screenshotData.finalUrl)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/40 bg-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-100 transition hover:bg-rose-500/30 cursor-pointer"
+                  >
+                    Tentar novamente
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -583,7 +603,7 @@ export default function HomePage() {
                 {showPreview && (
                   <div className="border-t border-zinc-800 bg-zinc-950/70 p-4 space-y-3">
                     {screenshotData.fullPageScreenshot && (
-                      <div className="flex flex-wrap items-center justify-center gap-3">
+                      <div className="flex flex-col items-center gap-1.5">
                         <div className="inline-flex rounded-xl border border-zinc-800 bg-zinc-900 p-1 text-xs">
                           <button
                             type="button"
@@ -610,9 +630,9 @@ export default function HomePage() {
                         </div>
 
                         {previewVariant === "full" && (
-                          <span className="rounded-full border border-zinc-700/80 bg-zinc-900/90 px-2.5 py-1 font-mono text-[11px] text-zinc-400">
-                            1440×3600 · role para inspecionar
-                          </span>
+                          <p className="text-[11px] font-mono text-zinc-500">
+                            Visualizando 1440×3000 · role dentro da moldura para inspecionar
+                          </p>
                         )}
                       </div>
                     )}
@@ -722,6 +742,9 @@ export default function HomePage() {
                 <WireframeTab
                   blocks={aiResult?.wireframe_blocks}
                   metadata={aiResult?.metadata}
+                  screenshotBase64={screenshotData?.screenshot}
+                  fullPageScreenshotBase64={screenshotData?.fullPageScreenshot}
+                  screenshotMimeType={screenshotData?.mimeType}
                   isAiLoading={isLoading}
                 />
               )}
@@ -734,6 +757,7 @@ export default function HomePage() {
               {activeTab === "redesign" && (
                 <RedesignTab
                   screenshotBase64={screenshotData?.screenshot}
+                  fullPageScreenshotBase64={screenshotData?.fullPageScreenshot}
                   screenshotMimeType={screenshotData?.mimeType}
                   redesignHero={aiResult?.redesign_hero}
                   isAiLoading={isLoading}
