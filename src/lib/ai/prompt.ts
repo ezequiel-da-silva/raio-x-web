@@ -21,8 +21,8 @@ Diretrizes por seção:
      * surface: cor de fundo predominante da página/cards.
      * text: cor principal de texto de MAIOR contraste (ex: azul-marinho quase preto/grafite escuro em fundos claros, ou branco/off-white em fundos escuros).
      * accent: apenas uma cor de destaque realmente visível na página (badges, links ou detalhes ativos).
-   - tailwind_config_snippet: snippet limpo e pronto para copiar de extensão de cores/fontes para Tailwind CSS, FORMATADO em múltiplas linhas com quebras de linha (\n) e indentação de 2 espaços (NUNCA minificado em uma única linha).
-   - css_variables_snippet: bloco :root { ... } com variáveis CSS semânticas (--color-primary, --color-secondary, --color-surface, --color-text, --color-accent e fontes), FORMATADO em múltiplas linhas com indentação de 2 espaços.
+   - tailwind_config_snippet: snippet limpo e pronto para copiar de extensão para Tailwind CSS contendo colors (tokens semânticos), fontFamily (sans e mono baseadas nas fontes detectadas) e borderRadius (sm, md, lg, full baseados nos principais borderRadii extraídos nos dados determinísticos), FORMATADO em múltiplas linhas com quebras de linha (\n) e indentação de 2 espaços (NUNCA minificado em uma única linha).
+   - css_variables_snippet: bloco :root { ... } com variáveis CSS semânticas de cores (--color-primary, --color-secondary, --color-surface, --color-text, --color-accent), tipografia (--font-sans, --font-mono) e border-radius (--radius-sm, --radius-md, --radius-lg coerentes com os valores extraídos nos dados determinísticos), FORMATADO em múltiplas linhas com indentação de 2 espaços.
 
 3. wireframe_blocks:
    - Liste de 4 a 8 blocos estruturais que representam a arquitetura de informação da página (especialmente Above the Fold e seções inferíveis do DOM), em ordem vertical.
