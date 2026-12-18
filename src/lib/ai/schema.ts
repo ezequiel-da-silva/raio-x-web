@@ -58,6 +58,15 @@ export const AnalysisResultSchema = z.object({
   }),
 });
 
+export const StructuralAnalysisSchema = AnalysisResultSchema.omit({
+  redesign_hero: true,
+}).extend({
+  redesign_hero: z.object({
+    design_rationale: z.string().min(1),
+  }),
+});
+
 export type AnalysisResult = z.infer<typeof AnalysisResultSchema>;
+export type StructuralAnalysisResult = z.infer<typeof StructuralAnalysisSchema>;
 export type WireframeBlock = z.infer<typeof WireframeBlockSchema>;
 export type MicrocopySuggestion = z.infer<typeof MicrocopySuggestionSchema>;

@@ -116,7 +116,7 @@ export async function POST(request: Request): Promise<Response> {
       );
     }
 
-    const aiResult = await analyzeWithGemini({
+    const { result: aiResult, modelUsed } = await analyzeWithGemini({
       url: labelUrl || "upload://screenshot-manual",
       title,
       screenshotBase64,
@@ -125,7 +125,7 @@ export async function POST(request: Request): Promise<Response> {
       deterministic: EMPTY_DETERMINISTIC,
     });
 
-    return Response.json(aiResult);
+    return Response.json({ ...aiResult, modelUsed });
   } catch (err) {
     const raw = err instanceof Error ? err.message : String(err);
     const lower = raw.toLowerCase();

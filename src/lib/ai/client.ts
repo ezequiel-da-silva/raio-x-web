@@ -1,19 +1,51 @@
 import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
-import { AnalysisResultSchema, type AnalysisResult } from "./schema";
+import {
+  AnalysisResultSchema,
+  StructuralAnalysisSchema,
+  type AnalysisResult,
+  type StructuralAnalysisResult,
+} from "./schema";
 import {
   SYSTEM_PROMPT,
+  STRUCTURAL_SYSTEM_PROMPT,
+  REDESIGN_HTML_SYSTEM_PROMPT,
   buildUserPrompt,
+  buildRedesignHtmlUserPrompt,
   type BuildUserPromptInput,
 } from "./prompt";
 
 const PRIMARY_GEMINI_MODEL =
   process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
 
-const DEFAULT_FALLBACK_MODELS = [
-  "gemini-2.5-flash",
-  "gemini-2.5-flash-lite",
-];
+const DEFAULT_FALLBACK_MODELS = ["gemini-3.8-flash"];
+const MODEL_COOLDOWN_MS = 2 * 60 * 1000; // 2 minutos de circuit breaker após 503/429
+const modelCooldownUntil = new Map<string, number>();
+
+function isModelInCooldown(modelName: string): boolean {
+  const until = modelCooldownUntil.get(modelName);
+  if (!until) return false;
+  if (Date.now() >= until) {
+    modelCooldownUntil.delete(modelName);
+    return false;
+  }
+  return true;
+}
+
+function markModelCooldown(modelName: string): void {
+  modelCooldownUntil.set(modelName, Date.now() + MODEL_COOLDOWN_MS);
+}
+
+function getModelTimingConfig(modelName: string): {
+  timeoutMs: number;
+  retryDelayMs: number;
+  maxAttempts: number;
+} {
+  if (modelName.toLowerCase().includes("flash-lite")) {
+    return { timeoutMs: 20_000, retryDelayMs: 1_000, maxAttempts: 2 };
+  }
+  return { timeoutMs: 75_000, retryDelayMs: 1_500, maxAttempts: 2 };
+}
 
 function getGeminiModelChain(): string[] {
   const envFallbacks = (process.env.GEMINI_FALLBACK_MODELS ?? "")
@@ -21,12 +53,15 @@ function getGeminiModelChain(): string[] {
     .map((m) => m.trim())
     .filter(Boolean);
 
-  const candidates = [
-    PRIMARY_GEMINI_MODEL,
-    ...(envFallbacks.length > 0 ? envFallbacks : DEFAULT_FALLBACK_MODELS),
-  ];
+  const candidates = Array.from(
+    new Set([
+      PRIMARY_GEMINI_MODEL,
+      ...(envFallbacks.length > 0 ? envFallbacks : DEFAULT_FALLBACK_MODELS),
+    ])
+  );
 
-  return Array.from(new Set(candidates));
+  const available = candidates.filter((m) => !isModelInCooldown(m));
+  return available.length > 0 ? available : candidates;
 }
 
 let cachedClient: GoogleGenAI | null = null;
@@ -53,7 +88,29 @@ export interface AnalyzeWithGeminiInput extends BuildUserPromptInput {
   screenshotMimeType?: SupportedImageMimeType;
   fullPageScreenshotBase64?: string;
   pageSections?: string[];
+  onFallback?: (fromModel: string, toModel: string) => void;
 }
+
+export interface AnalyzeWithGeminiResponse {
+  result: AnalysisResult;
+  modelUsed: string;
+}
+
+export interface StructuralAnalysisResponse {
+  result: StructuralAnalysisResult;
+  modelUsed: string;
+  durationMs: number;
+}
+
+export interface RedesignHtmlResponse {
+  htmlTailwind: string;
+  modelUsed: string;
+  durationMs: number;
+}
+
+type GeminiPart =
+  | { inlineData: { mimeType: string; data: string } }
+  | { text: string };
 
 function extractJsonPayload(rawText: string): unknown {
   const trimmed = rawText.trim();
@@ -66,24 +123,50 @@ function extractJsonPayload(rawText: string): unknown {
   return JSON.parse(withoutFences);
 }
 
-export async function analyzeWithGemini(
-  input: AnalyzeWithGeminiInput
-): Promise<AnalysisResult> {
-  const ai = getGeminiClient();
+function stripHtmlCodeFences(rawText: string): string {
+  return rawText
+    .trim()
+    .replace(/^```html\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+}
+
+function parseGeminiErrorMeta(err: unknown): {
+  statusCode: number | null;
+  reason: string;
+  rawMessage: string;
+} {
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  const lower = rawMessage.toLowerCase();
+
+  let statusCode: number | null = null;
+  if (rawMessage.includes("503") || rawMessage.includes("UNAVAILABLE")) statusCode = 503;
+  else if (rawMessage.includes("429") || rawMessage.includes("RESOURCE_EXHAUSTED")) statusCode = 429;
+  else if (rawMessage.includes("404") || lower.includes("not found")) statusCode = 404;
+  else if (rawMessage.includes("403") || rawMessage.includes("401")) statusCode = 403;
+
+  let reason = "unknown";
+  if (lower.includes("tempo limite") || lower.includes("timeout")) {
+    reason = "timeout";
+  } else if (statusCode === 503 || lower.includes("high demand") || lower.includes("overloaded")) {
+    reason = "high_demand";
+  } else if (statusCode === 429 || lower.includes("quota") || lower.includes("rate limit")) {
+    reason = "quota_exceeded";
+  } else if (statusCode === 404) {
+    reason = "model_unavailable";
+  } else if (err instanceof z.ZodError) {
+    reason = "zod_validation_error";
+  } else if (lower.includes("json")) {
+    reason = "json_parse_error";
+  }
+
+  return { statusCode, reason, rawMessage };
+}
+
+function buildImageParts(input: AnalyzeWithGeminiInput, textPrompt: string): GeminiPart[] {
+  const parts: GeminiPart[] = [];
   const hasSections = Boolean(input.pageSections && input.pageSections.length > 0);
-  const isFullAnalysis = Boolean(input.fullPageScreenshotBase64 || hasSections);
-
-  const userPrompt = buildUserPrompt({
-    ...input,
-    hasFullPageScreenshot: isFullAnalysis,
-    pageSectionCount: input.pageSections?.length ?? 0,
-  });
-  const responseJsonSchema = z.toJSONSchema(AnalysisResultSchema);
-
-  const parts: Array<
-    | { inlineData: { mimeType: string; data: string } }
-    | { text: string }
-  > = [];
 
   if (hasSections && input.pageSections) {
     input.pageSections.forEach((sectionBase64, idx) => {
@@ -117,67 +200,173 @@ export async function analyzeWithGemini(
     }
   }
 
-  parts.push({ text: userPrompt });
+  parts.push({ text: textPrompt });
+  return parts;
+}
 
+interface RunGeminiChainOptions {
+  label: string;
+  parts: GeminiPart[];
+  systemInstruction: string;
+  responseMimeType: "application/json" | "text/plain";
+  responseJsonSchema?: unknown;
+  maxOutputTokens?: number;
+  timeoutMs?: number;
+  onFallback?: (fromModel: string, toModel: string) => void;
+}
+
+async function runGeminiChain({
+  label,
+  parts,
+  systemInstruction,
+  responseMimeType,
+  responseJsonSchema,
+  maxOutputTokens,
+  timeoutMs,
+  onFallback,
+}: RunGeminiChainOptions): Promise<{ text: string; modelUsed: string; durationMs: number }> {
+  const startedAt = Date.now();
+  const ai = getGeminiClient();
   const modelChain = getGeminiModelChain();
   let response;
+  let usedModel = modelChain[0];
   let lastError: unknown;
+  let priorityError: { rank: number; err: unknown } | null = null;
+
+  const getErrorPriority = (reason: string): number => {
+    if (reason === "quota_exceeded") return 3;
+    if (reason === "high_demand") return 2;
+    if (reason === "timeout") return 2;
+    if (reason === "model_unavailable") return 1;
+    return 2;
+  };
+
+  const callModelWithTimeout = async (
+    modelName: string,
+    includeThinkingBudgetZero: boolean,
+    effectiveTimeoutMs: number
+  ) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(
+          new Error(
+            `Tempo limite de ${Math.round(effectiveTimeoutMs / 1000)}s excedido ao aguardar resposta do modelo ${modelName}.`
+          )
+        );
+      }, effectiveTimeoutMs);
+    });
+
+    try {
+      return await Promise.race([
+        ai.models.generateContent({
+          model: modelName,
+          contents: [{ role: "user", parts }],
+          config: {
+            systemInstruction,
+            responseMimeType,
+            ...(responseJsonSchema ? { responseJsonSchema } : {}),
+            temperature: 0.35,
+            ...(maxOutputTokens ? { maxOutputTokens } : {}),
+            ...(includeThinkingBudgetZero
+              ? { thinkingConfig: { thinkingBudget: 0 } }
+              : {}),
+          },
+        }),
+        timeoutPromise,
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
 
   for (let modelIdx = 0; modelIdx < modelChain.length; modelIdx += 1) {
     const modelName = modelChain[modelIdx];
     const hasNextModel = modelIdx < modelChain.length - 1;
+    const timing = getModelTimingConfig(modelName);
+    const effectiveTimeoutMs = timeoutMs ?? timing.timeoutMs;
+    const maxAttempts = timing.maxAttempts;
+    let useThinkingBudgetZero = true;
 
-    for (let attempt = 1; attempt <= 2; attempt += 1) {
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       try {
-        response = await ai.models.generateContent({
-          model: modelName,
-          contents: [
-            {
-              role: "user",
-              parts,
-            },
-          ],
-          config: {
-            systemInstruction: SYSTEM_PROMPT,
-            responseMimeType: "application/json",
-            responseJsonSchema,
-            temperature: 0.35,
-            ...(isFullAnalysis ? { maxOutputTokens: 8192 } : {}),
-          },
-        });
+        response = await callModelWithTimeout(
+          modelName,
+          useThinkingBudgetZero,
+          effectiveTimeoutMs
+        );
+        usedModel = modelName;
         break;
       } catch (err) {
+        const rawMsg = err instanceof Error ? err.message : String(err);
+        const lowerMsg = rawMsg.toLowerCase();
+
+        if (
+          useThinkingBudgetZero &&
+          (lowerMsg.includes("thinking") || lowerMsg.includes("invalid_argument"))
+        ) {
+          useThinkingBudgetZero = false;
+          try {
+            response = await callModelWithTimeout(
+              modelName,
+              false,
+              effectiveTimeoutMs
+            );
+            usedModel = modelName;
+            break;
+          } catch (retryErr) {
+            err = retryErr;
+          }
+        }
+
         lastError = err;
-        const msg = err instanceof Error ? err.message : String(err);
-        const lower = msg.toLowerCase();
+        const meta = parseGeminiErrorMeta(err);
+        const rank = getErrorPriority(meta.reason);
+        if (!priorityError || rank > priorityError.rank) {
+          priorityError = { rank, err };
+        }
 
-        const isTransient503 =
-          msg.includes("503") ||
-          msg.includes("UNAVAILABLE") ||
-          lower.includes("high demand") ||
-          lower.includes("overloaded");
+        const isTransient503 = meta.reason === "high_demand";
+        const isFallbackable =
+          meta.reason === "quota_exceeded" ||
+          meta.reason === "model_unavailable" ||
+          meta.reason === "timeout";
 
-        const isQuotaOrUnavailableModel =
-          msg.includes("429") ||
-          msg.includes("RESOURCE_EXHAUSTED") ||
-          lower.includes("quota") ||
-          lower.includes("rate limit") ||
-          msg.includes("404") ||
-          lower.includes("not found");
-
-        if (isTransient503 && attempt < 2) {
-          await new Promise((resolve) => setTimeout(resolve, 1500));
+        if (isTransient503 && attempt < maxAttempts) {
+          await new Promise((resolve) => setTimeout(resolve, timing.retryDelayMs));
           continue;
         }
 
-        if ((isTransient503 || isQuotaOrUnavailableModel) && hasNextModel) {
-          console.warn(
-            `[Gemini] Modelo "${modelName}" falhou (${msg.slice(0, 120)}). Tentando fallback "${modelChain[modelIdx + 1]}"...`
-          );
+        // Ativa circuit breaker de 2 min para modelos com 503/429 esgotados
+        if (meta.reason === "high_demand" || meta.reason === "quota_exceeded") {
+          markModelCooldown(modelName);
+        }
+
+        if ((isTransient503 || isFallbackable) && hasNextModel) {
+          const nextModel = modelChain[modelIdx + 1];
+          console.error(`[Gemini:${label}] Falha no modelo; acionando fallback`, {
+            model: modelName,
+            nextModel,
+            statusCode: meta.statusCode,
+            reason: meta.reason,
+            cooldownSec:
+              meta.reason === "high_demand" || meta.reason === "quota_exceeded"
+                ? Math.round(MODEL_COOLDOWN_MS / 1000)
+                : 0,
+            rawMessage: meta.rawMessage.slice(0, 220),
+          });
+          onFallback?.(modelName, nextModel);
           break;
         }
 
-        throw err;
+        console.error(`[Gemini:${label}] Cadeia de modelos esgotada ou erro fatal`, {
+          model: modelName,
+          attempt,
+          statusCode: meta.statusCode,
+          reason: meta.reason,
+          rawMessage: meta.rawMessage.slice(0, 300),
+        });
+        throw priorityError ? priorityError.err : err;
       }
     }
 
@@ -185,23 +374,178 @@ export async function analyzeWithGemini(
   }
 
   if (!response) {
+    if (priorityError) throw priorityError.err;
     if (lastError) throw lastError;
     throw new Error("Não foi possível obter resposta do modelo Gemini.");
   }
 
   const text = response.text;
   if (!text) {
+    console.error(`[Gemini:${label}] Resposta vazia`, {
+      model: usedModel,
+      reason: "empty_response",
+    });
     throw new Error("O modelo Gemini retornou uma resposta vazia.");
   }
+
+  return { text, modelUsed: usedModel, durationMs: Date.now() - startedAt };
+}
+
+/**
+ * Chamada única (usada no modo "fold" e no upload manual de screenshot).
+ */
+export async function analyzeWithGemini(
+  input: AnalyzeWithGeminiInput
+): Promise<AnalyzeWithGeminiResponse> {
+  const hasSections = Boolean(input.pageSections && input.pageSections.length > 0);
+  const isFullAnalysis = Boolean(input.fullPageScreenshotBase64 || hasSections);
+
+  const userPrompt = buildUserPrompt({
+    ...input,
+    hasFullPageScreenshot: isFullAnalysis,
+    pageSectionCount: input.pageSections?.length ?? 0,
+  });
+
+  const parts = buildImageParts(input, userPrompt);
+  const responseJsonSchema = z.toJSONSchema(AnalysisResultSchema);
+
+  const { text, modelUsed } = await runGeminiChain({
+    label: "single",
+    parts,
+    systemInstruction: SYSTEM_PROMPT,
+    responseMimeType: "application/json",
+    responseJsonSchema,
+    maxOutputTokens: isFullAnalysis ? 6144 : undefined,
+    onFallback: input.onFallback,
+  });
 
   let parsedJson: unknown;
   try {
     parsedJson = extractJsonPayload(text);
-  } catch {
-    throw new Error(
-      "Não foi possível interpretar o JSON retornado pelo modelo Gemini."
-    );
+  } catch (err) {
+    console.error("[Gemini:single] Erro ao interpretar JSON retornado", {
+      model: modelUsed,
+      reason: "json_parse_error",
+      rawMessage: err instanceof Error ? err.message : String(err),
+      preview: text.slice(0, 200),
+    });
+    throw new Error("Não foi possível interpretar o JSON retornado pelo modelo Gemini.");
   }
 
-  return AnalysisResultSchema.parse(parsedJson);
+  try {
+    const result = AnalysisResultSchema.parse(parsedJson);
+    return { result, modelUsed };
+  } catch (err) {
+    console.error("[Gemini:single] Erro de validação Zod na resposta", {
+      model: modelUsed,
+      reason: "zod_validation_error",
+      rawMessage: err instanceof Error ? err.message.slice(0, 300) : String(err),
+    });
+    throw err;
+  }
+}
+
+/**
+ * Chamada 1 (Modo "full"): JSON leve sem HTML de redesign — libera DNA Visual, Wireframe e Auditoria UX rapidamente.
+ */
+export async function analyzeStructuralWithGemini(
+  input: AnalyzeWithGeminiInput
+): Promise<StructuralAnalysisResponse> {
+  const userPrompt = buildUserPrompt({
+    ...input,
+    hasFullPageScreenshot: true,
+    pageSectionCount: input.pageSections?.length ?? 0,
+  });
+
+  const parts = buildImageParts(input, userPrompt);
+  const responseJsonSchema = z.toJSONSchema(StructuralAnalysisSchema);
+
+  const { text, modelUsed, durationMs } = await runGeminiChain({
+    label: "structural",
+    parts,
+    systemInstruction: STRUCTURAL_SYSTEM_PROMPT,
+    responseMimeType: "application/json",
+    responseJsonSchema,
+    maxOutputTokens: 3072,
+    onFallback: input.onFallback,
+  });
+
+  let parsedJson: unknown;
+  try {
+    parsedJson = extractJsonPayload(text);
+  } catch (err) {
+    console.error("[Gemini:structural] Erro ao interpretar JSON retornado", {
+      model: modelUsed,
+      reason: "json_parse_error",
+      rawMessage: err instanceof Error ? err.message : String(err),
+      preview: text.slice(0, 200),
+    });
+    throw new Error("Não foi possível interpretar o JSON estrutural retornado pelo Gemini.");
+  }
+
+  try {
+    const result = StructuralAnalysisSchema.parse(parsedJson);
+    return { result, modelUsed, durationMs };
+  } catch (err) {
+    console.error("[Gemini:structural] Erro de validação Zod na resposta", {
+      model: modelUsed,
+      reason: "zod_validation_error",
+      rawMessage: err instanceof Error ? err.message.slice(0, 300) : String(err),
+    });
+    throw err;
+  }
+}
+
+export interface GenerateRedesignHtmlInput extends AnalyzeWithGeminiInput {
+  structuralResult?: StructuralAnalysisResult;
+}
+
+/**
+ * Chamada 2 (Modo "full"): HTML puro sem JSON com APENAS 1 imagem (fullPageScreenshot) + contexto 1:1 da Chamada 1.
+ */
+export async function generateRedesignHtmlWithGemini(
+  input: GenerateRedesignHtmlInput
+): Promise<RedesignHtmlResponse> {
+  const userPrompt = buildRedesignHtmlUserPrompt({
+    ...input,
+    hasFullPageScreenshot: true,
+    pageSectionCount: 0,
+    structuralResult: input.structuralResult,
+  });
+
+  // Envia apenas 1 imagem (fullPageScreenshot ou fallback screenshotBase64) para evitar sobrecarga multimodal
+  const singleImageData = input.fullPageScreenshotBase64 || input.screenshotBase64;
+  const singleImageMime = input.fullPageScreenshotBase64
+    ? "image/jpeg"
+    : (input.screenshotMimeType ?? "image/jpeg");
+
+  const parts: GeminiPart[] = [
+    {
+      inlineData: {
+        mimeType: singleImageMime,
+        data: singleImageData,
+      },
+    },
+    { text: userPrompt },
+  ];
+
+  const { text, modelUsed, durationMs } = await runGeminiChain({
+    label: "redesign_html",
+    parts,
+    systemInstruction: REDESIGN_HTML_SYSTEM_PROMPT,
+    responseMimeType: "text/plain",
+    maxOutputTokens: 5120,
+    onFallback: input.onFallback,
+  });
+
+  const htmlTailwind = stripHtmlCodeFences(text);
+  if (!htmlTailwind || !htmlTailwind.includes("<")) {
+    console.error("[Gemini:redesign_html] HTML inválido ou vazio", {
+      model: modelUsed,
+      preview: text.slice(0, 160),
+    });
+    throw new Error("O modelo Gemini não retornou um HTML válido para o redesign.");
+  }
+
+  return { htmlTailwind, modelUsed, durationMs };
 }

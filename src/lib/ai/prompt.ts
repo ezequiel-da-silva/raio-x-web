@@ -1,5 +1,6 @@
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
 import type { DomNodeSummary } from "@/lib/scraper/browser";
+import type { StructuralAnalysisResult } from "@/lib/ai/schema";
 
 export const SYSTEM_PROMPT = `Você é um Especialista Sênior em UI/UX, Design Systems e Engenharia Front-end.
 Sua missão é realizar a engenharia reversa completa de um site a partir do screenshot Desktop Above the Fold (1440x900), da análise determinística local (cores dominantes e fontes) e da árvore resumida do DOM visível.
@@ -167,6 +168,87 @@ export function buildUserPrompt({
     ),
     ``,
     `=== ELEMENTOS VISÍVEIS DO DOM (AMOSTRA) ===`,
+    JSON.stringify(compactDom),
+  ].join("\n");
+}
+
+export const STRUCTURAL_SYSTEM_PROMPT = `Você é um Especialista Sênior em UI/UX, Design Systems e Engenharia Front-end.
+Sua missão é realizar a engenharia reversa estrutural completa de uma página web a partir das faixas verticais de screenshot, da análise determinística local e do DOM visível.
+
+Responda SEMPRE em Português do Brasil (pt-BR), em JSON estritamente aderente ao schema solicitado (NÃO gere código HTML de redesign nesta chamada — apenas o design_rationale).
+
+Diretrizes:
+1. metadata: detected_niche preciso, page_type ("homepage" | "landing_page" | "product_page" | "other") e design_tone.
+2. visual_dna: consistency_score (0–100), consistency_summary (2–3 frases), palette semântica real (primary, secondary, surface, text, accent), tailwind_config_snippet (multi-linha com colors, fontFamily sans/mono e borderRadius sm/md/lg/full) e css_variables_snippet (:root multi-linha com cores, --font-sans/--font-mono e --radius-sm/md/lg).
+3. wireframe_blocks: liste de 5 a 8 blocos estruturais em ordem vertical cobrindo TODAS as seções recebidas (do Header/Hero até o Footer).
+4. ux_audit: scores inteiros 0–100 (hierarchy, contrast, clarity), até 3 quick_wins e até 3 microcopy_suggestions com textos reais da página.
+5. redesign_hero.design_rationale: explique em 3 a 4 frases quais problemas do original devem ser resolvidos no redesign completo e por que melhoram conversão e UX.`;
+
+export const REDESIGN_HTML_SYSTEM_PROMPT = `Você é um Especialista Sênior em UI/UX e Engenharia Front-end especialista em Tailwind CSS.
+Sua única tarefa é gerar o fragmento HTML + Tailwind CSS do REDESIGN COMPLETO da página analisada.
+
+REGRAS CRÍTICAS:
+- Retorne EXCLUSIVAMENTE o fragmento HTML (começando com <div class="..."> e terminando com </div>). NÃO inclua <html>, <head>, <script>, JSON, explicações nem cercas de markdown.
+- Gere no mínimo 5 blocos HTML distintos e completos em sequência:
+  1. <header> + <section> Hero (proposta de valor + CTAs + mockup/visual principal)
+  2. <section> Prova Social / Logos de clientes
+  3. <section> Grade de Recursos / Soluções (mínimo 3 cards lado a lado em desktop com md:grid-cols-3)
+  4. <section> Diferenciais / Seção de IA ou Destaque do Produto
+  5. <section> CTA Final + <footer> completo com colunas de links
+- Use 100% do MESMO IDIOMA da página original analisada em todos os textos, menus, CTAs e rodapé.
+- Use classes responsivas Tailwind (sm:, md:, lg:) para ficar excelente em Desktop (1440px) e Mobile (390px) sem overflow horizontal.
+- Em qualquer barra de anúncio superior, navbar ou faixa de badges, use "flex-wrap justify-center gap-x-3 gap-y-1 text-center" em telas pequenas.
+- Preserve a marca, o nicho e o esquema claro/escuro (background/surface coerente) do site original, com espaçamento vertical realista (py-16/py-20).
+- MANTENHA O HTML CONCISO E LIMPO (~120 a 190 linhas): evite SVGs inline gigantes, ícones verbosos ou comentários HTML desnecessários. Use cards/badges/gradientes Tailwind limpos e SVGs mínimos (1–2 paths).
+- NÃO use URLs de imagens externas que possam quebrar.`;
+
+export interface BuildRedesignHtmlPromptInput extends BuildUserPromptInput {
+  structuralResult?: StructuralAnalysisResult;
+}
+
+export function buildRedesignHtmlUserPrompt({
+  url,
+  title,
+  deterministic,
+  domTree,
+  structuralResult,
+}: BuildRedesignHtmlPromptInput): string {
+  const compactDom = selectDomSample(domTree, true)
+    .slice(0, 60)
+    .map((node) => ({
+      tag: node.tag,
+      text: node.text,
+      y: node.boundingBox.y,
+    }));
+
+  const structuralLines = structuralResult
+    ? [
+        ``,
+        `=== CONTEXTO ESTRUTURAL (ALINHAMENTO 1:1 OBRIGATÓRIO) ===`,
+        `Nicho: ${structuralResult.metadata.detected_niche} | Tipo: ${structuralResult.metadata.page_type} | Tom: ${structuralResult.metadata.design_tone}`,
+        `Paleta semântica aprovada: ${JSON.stringify(structuralResult.visual_dna.palette)}`,
+        `Blocos do Wireframe a implementar em ordem vertical (alinhamento 1:1):`,
+        JSON.stringify(
+          structuralResult.wireframe_blocks.map((b, i) => ({
+            ordem: i + 1,
+            id: b.id,
+            label: b.label,
+            purpose: b.purpose,
+          }))
+        ),
+        `Diretriz de redesign: ${structuralResult.redesign_hero.design_rationale}`,
+      ]
+    : [];
+
+  return [
+    `Gere o redesign completo em HTML + Tailwind CSS da página anexada (do <header> ao <footer>), seguindo rigorosamente a paleta, as fontes e a ordem das seções.`,
+    `URL: ${url}`,
+    `Título: ${title || "(sem título)"}`,
+    `Cores detectadas: ${deterministic.dominantColors.slice(0, 6).map((c) => c.hex).join(", ")}`,
+    `Fontes detectadas: ${deterministic.fonts.slice(0, 4).join(", ")}`,
+    ...structuralLines,
+    ``,
+    `Textos/seções principais do DOM:`,
     JSON.stringify(compactDom),
   ].join("\n");
 }

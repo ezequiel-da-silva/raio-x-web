@@ -47,7 +47,7 @@ export function RedesignTab({
     }
   };
 
-  if (!redesignHero || !screenshotBase64) {
+  if (!redesignHero || !redesignHero.html_tailwind || !screenshotBase64) {
     return (
       <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-4 animate-tab-enter">
         <div className="flex items-center gap-2 text-sm text-zinc-400">

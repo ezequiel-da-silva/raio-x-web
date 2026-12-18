@@ -9,9 +9,6 @@ import {
   Wand2,
   ExternalLink,
   AlertTriangle,
-  Camera,
-  ChevronDown,
-  ChevronUp,
   Loader2,
   ImagePlus,
   History,
@@ -53,14 +50,14 @@ interface ScreenshotPayload {
 }
 
 const TABS: { id: TabId; label: string; icon: typeof Palette }[] = [
+  { id: "redesign", label: "Redesign", icon: Wand2 },
   { id: "visual_dna", label: "DNA Visual", icon: Palette },
   { id: "wireframe", label: "Wireframe", icon: LayoutTemplate },
   { id: "ux_audit", label: "Auditoria UX", icon: Activity },
-  { id: "redesign", label: "Redesign", icon: Wand2 },
 ];
 
 export default function HomePage() {
-  const [activeTab, setActiveTab] = useState<TabId>("visual_dna");
+  const [activeTab, setActiveTab] = useState<TabId>("redesign");
   const [mode, setMode] = useState<AnalysisMode>("fold");
   const [stage, setStage] = useState<AnalysisStage>("idle");
   const [statusMessage, setStatusMessage] = useState("");
@@ -69,7 +66,7 @@ export default function HomePage() {
   const [screenshotData, setScreenshotData] = useState<ScreenshotPayload | null>(null);
   const [deterministic, setDeterministic] = useState<DeterministicAnalysis | null>(null);
   const [aiResult, setAiResult] = useState<AnalysisResult | null>(null);
-  const [showPreview, setShowPreview] = useState(true);
+  const [modelUsed, setModelUsed] = useState<string | null>(null);
 
   // Fase 2: Histórico local (IndexedDB) + Modo Comparação
   const [history, setHistory] = useState<SavedAnalysis[]>([]);
@@ -145,7 +142,6 @@ export default function HomePage() {
       if (previewScrollRef.current) {
         previewScrollRef.current.scrollTop = 0;
       }
-      setShowPreview(true);
       setStage("screenshot");
       setStatusMessage(
         data.fullPageScreenshot
@@ -158,11 +154,24 @@ export default function HomePage() {
       setDeterministic(data);
       setStage("deterministic");
       setStatusMessage("DNA local extraído. Iniciando análise multimodal com Gemini...");
+    } else if (eventName === "ai_analysis_complete") {
+      const fullPayload = payload as AnalysisResult & { modelUsed?: string };
+      const { modelUsed: used, ...partialData } = fullPayload;
+      setAiResult(partialData);
+      if (used) setModelUsed(used);
+      setStage("analyzing_ai");
     } else if (eventName === "ai_complete") {
-      const data = payload as AnalysisResult;
+      const fullPayload = payload as AnalysisResult & { modelUsed?: string };
+      const { modelUsed: used, ...data } = fullPayload;
       setAiResult(data);
+      setModelUsed(used ?? null);
+      setActiveTab("redesign");
       setStage("complete");
-      setStatusMessage("Análise completa! Explore as 4 abas abaixo.");
+      setStatusMessage(
+        used
+          ? `Análise completa (${used})! Explore as 4 abas abaixo.`
+          : "Análise completa! Explore as 4 abas abaixo."
+      );
 
       // Salva automaticamente no IndexedDB (pula quando houver warning de BOT_OR_LOGIN_WALL)
       const shot = latestScreenshotRef.current;
@@ -185,34 +194,45 @@ export default function HomePage() {
       const msg = data.message || "Falha ao analisar a URL informada.";
       setErrorMessage(msg);
       setStatusMessage(msg);
+      if (latestDeterministicRef.current) {
+        setActiveTab("visual_dna");
+      }
     }
     },
     [refreshHistory]
   );
 
   const handleAnalyze = useCallback(
-    async (url: string) => {
+    async (url: string, options?: { reuseScrape?: boolean }) => {
+      const reuseScrape = Boolean(options?.reuseScrape);
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
       activeRunModeRef.current = mode;
-      latestScreenshotRef.current = null;
-      latestDeterministicRef.current = null;
       setComparePair(null);
       setErrorMessage(null);
-      setScreenshotData(null);
-      setDeterministic(null);
       setAiResult(null);
-      setActiveTab("visual_dna");
-      setStage("scraping");
-      setStatusMessage("Conectando ao servidor e iniciando navegador headless...");
+      setModelUsed(null);
+
+      if (!reuseScrape) {
+        latestScreenshotRef.current = null;
+        latestDeterministicRef.current = null;
+        setScreenshotData(null);
+        setDeterministic(null);
+        setActiveTab("redesign");
+        setStage("scraping");
+        setStatusMessage("Conectando ao servidor e iniciando navegador headless...");
+      } else {
+        setStage("analyzing_ai");
+        setStatusMessage("Reaproveitando captura em cache e consultando Gemini...");
+      }
 
       try {
         const response = await fetch("/api/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url, mode }),
+          body: JSON.stringify({ url, mode, reuseScrape }),
           signal: controller.signal,
         });
 
@@ -289,8 +309,7 @@ export default function HomePage() {
       setErrorMessage(null);
       setDeterministic(null);
       setAiResult(null);
-      setActiveTab("visual_dna");
-      setShowPreview(true);
+      setActiveTab("redesign");
       setStage("analyzing_ai");
       setStatusMessage("Analisando print enviado manualmente com Gemini...");
 
@@ -326,14 +345,23 @@ export default function HomePage() {
           signal: controller.signal,
         });
 
-        const data = (await response.json()) as AnalysisResult & { error?: string };
-        if (!response.ok || data.error) {
-          throw new Error(data.error || "Falha ao analisar a imagem com a IA.");
+        const rawData = (await response.json()) as AnalysisResult & {
+          error?: string;
+          modelUsed?: string;
+        };
+        if (!response.ok || rawData.error) {
+          throw new Error(rawData.error || "Falha ao analisar a imagem com a IA.");
         }
 
+        const { modelUsed: used, ...data } = rawData;
         setAiResult(data);
+        setModelUsed(used ?? null);
         setStage("complete");
-        setStatusMessage("Análise visual do print concluída! Explore as 4 abas abaixo.");
+        setStatusMessage(
+          used
+            ? `Análise visual do print concluída (${used})! Explore as 4 abas abaixo.`
+            : "Análise visual do print concluída! Explore as 4 abas abaixo."
+        );
 
         void saveAnalysis({
           url: contextUrl || "print-manual",
@@ -379,8 +407,7 @@ export default function HomePage() {
     if (previewScrollRef.current) {
       previewScrollRef.current.scrollTop = 0;
     }
-    setShowPreview(true);
-    setActiveTab("visual_dna");
+    setActiveTab("redesign");
     setStage("complete");
     setStatusMessage("Análise carregada do histórico local.");
     setIsHistoryOpen(false);
@@ -459,7 +486,7 @@ export default function HomePage() {
 
           <div className="flex items-center gap-3">
             <span className="text-xs text-zinc-500 font-mono hidden md:block">
-              Playwright · Gemini 3.5 Flash Lite · SSE
+              Playwright · {modelUsed || "Gemini 3.5 Flash Lite"} · SSE
             </span>
             <button
               type="button"
@@ -483,7 +510,7 @@ export default function HomePage() {
             </h1>
             <p className="text-sm sm:text-base text-zinc-400">
               Extraia tokens de cor, tipografia, wireframe estrutural, auditoria de UX e um
-              redesign interativo do Hero a partir de qualquer URL.
+              redesign interativo (Desktop e Mobile) a partir de qualquer URL.
             </p>
           </div>
 
@@ -519,7 +546,7 @@ export default function HomePage() {
                 <div className="pt-1">
                   <button
                     type="button"
-                    onClick={() => handleAnalyze(screenshotData.finalUrl)}
+                    onClick={() => handleAnalyze(screenshotData.finalUrl, { reuseScrape: true })}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/40 bg-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-100 transition hover:bg-rose-500/30 cursor-pointer"
                   >
                     Tentar novamente
@@ -574,6 +601,11 @@ export default function HomePage() {
                         <span className="rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3 py-1 text-xs font-medium text-indigo-300">
                           {aiResult.metadata.design_tone}
                         </span>
+                        {modelUsed && (
+                          <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] font-medium text-emerald-300">
+                            {modelUsed}
+                          </span>
+                        )}
                       </>
                     ) : (
                       isLoading && (
@@ -583,23 +615,10 @@ export default function HomePage() {
                         </span>
                       )
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setShowPreview((prev) => !prev)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800/80 px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:bg-zinc-700 cursor-pointer"
-                    >
-                      <Camera className="h-3.5 w-3.5 text-indigo-400" />
-                      {showPreview ? "Ocultar captura" : "Ver captura"}
-                      {showPreview ? (
-                        <ChevronUp className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      )}
-                    </button>
                   </div>
                 </div>
 
-                {showPreview && (
+                {isLoading && !aiResult && (
                   <div className="border-t border-zinc-800 bg-zinc-950/70 p-4 space-y-3">
                     {screenshotData.fullPageScreenshot && (
                       <p className="text-center text-[11px] font-mono text-zinc-500">

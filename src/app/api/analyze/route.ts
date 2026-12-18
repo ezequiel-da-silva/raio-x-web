@@ -1,6 +1,13 @@
 import { z } from "zod";
-import { analyzeWithGemini } from "@/lib/ai/client";
-import type { AnalysisResult } from "@/lib/ai/schema";
+import {
+  analyzeWithGemini,
+  analyzeStructuralWithGemini,
+  generateRedesignHtmlWithGemini,
+} from "@/lib/ai/client";
+import type {
+  AnalysisResult,
+  StructuralAnalysisResult,
+} from "@/lib/ai/schema";
 import {
   runDeterministicAnalysis,
   type DeterministicAnalysis,
@@ -9,11 +16,13 @@ import {
   normalizeTargetUrl,
   scrapePage,
   type AnalysisMode,
+  type ScrapeResult,
 } from "@/lib/scraper/browser";
 
 const RequestBodySchema = z.object({
   url: z.string().min(1, "Informe uma URL para análise."),
   mode: z.enum(["fold", "full"]).default("fold"),
+  reuseScrape: z.boolean().optional(),
 });
 
 interface CachedAnalysisEntry {
@@ -24,12 +33,76 @@ interface CachedAnalysisEntry {
   finalUrl: string;
   deterministic: DeterministicAnalysis;
   aiResult: AnalysisResult;
+  modelUsed: string;
+  expiresAt: number;
+}
+
+interface CachedScrapeEntry {
+  scrapeResult: ScrapeResult;
+  deterministic: DeterministicAnalysis;
+  expiresAt: number;
+}
+
+interface CachedStructuralEntry {
+  result: StructuralAnalysisResult;
+  modelUsed: string;
+  durationMs: number;
   expiresAt: number;
 }
 
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutos
 const MAX_CACHE_ENTRIES = 50;
 const analysisCache = new Map<string, CachedAnalysisEntry>();
+const scrapeCache = new Map<string, CachedScrapeEntry>();
+const structuralCache = new Map<string, CachedStructuralEntry>();
+
+function getCachedStructural(key: string): CachedStructuralEntry | null {
+  const entry = structuralCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    structuralCache.delete(key);
+    return null;
+  }
+  return entry;
+}
+
+function setCachedStructural(
+  key: string,
+  entry: Omit<CachedStructuralEntry, "expiresAt">
+) {
+  if (structuralCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = structuralCache.keys().next().value;
+    if (oldestKey) structuralCache.delete(oldestKey);
+  }
+  structuralCache.set(key, {
+    ...entry,
+    expiresAt: Date.now() + CACHE_TTL_MS,
+  });
+}
+
+function getCachedScrape(key: string): CachedScrapeEntry | null {
+  const entry = scrapeCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    scrapeCache.delete(key);
+    return null;
+  }
+  return entry;
+}
+
+function setCachedScrape(
+  key: string,
+  entry: Omit<CachedScrapeEntry, "expiresAt">
+) {
+  if (scrapeCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = scrapeCache.keys().next().value;
+    if (oldestKey) scrapeCache.delete(oldestKey);
+  }
+  scrapeCache.set(key, {
+    ...entry,
+    expiresAt: Date.now() + CACHE_TTL_MS,
+  });
+}
 
 function getCachedAnalysis(key: string): CachedAnalysisEntry | null {
   const entry = analysisCache.get(key);
@@ -223,20 +296,41 @@ export async function POST(request: Request): Promise<Response> {
           });
 
           send("deterministic", cached.deterministic);
-          send("ai_complete", cached.aiResult);
+          send("ai_complete", { ...cached.aiResult, modelUsed: cached.modelUsed });
           return;
         }
 
-        // 1. status: scraping
-        send("status", {
-          status: "scraping",
-          message:
-            mode === "full"
-              ? "Abrindo site em Chromium headless (1440×900), capturando faixas até 6000px e visão Mobile (390px)..."
-              : "Abrindo site em Chromium headless (1440×900) e removendo overlays...",
-        });
+        // 1. Reaproveita scraping em cache (TTL 5 min) se disponível — evita reexecutar Playwright no "Tentar novamente"
+        const cachedScrape = getCachedScrape(cacheKey);
+        let scrapeResult: ScrapeResult;
+        let deterministic: DeterministicAnalysis;
 
-        const scrapeResult = await scrapePage(normalizedUrl, mode);
+        if (cachedScrape) {
+          scrapeResult = cachedScrape.scrapeResult;
+          deterministic = cachedScrape.deterministic;
+
+          send("status", {
+            status: "analyzing_ai",
+            cached: true,
+            message: "Reaproveitando captura em cache e consultando Gemini...",
+          });
+        } else {
+          send("status", {
+            status: "scraping",
+            message:
+              mode === "full"
+                ? "Abrindo site em Chromium headless (1440×900), capturando faixas até 6000px e visão Mobile (390px)..."
+                : "Abrindo site em Chromium headless (1440×900) e removendo overlays...",
+          });
+
+          scrapeResult = await scrapePage(normalizedUrl, mode);
+          deterministic = runDeterministicAnalysis(scrapeResult);
+
+          // Salva scraping no cache antes da IA para que falhas do Gemini permitam retry instantâneo
+          if (!scrapeResult.warning) {
+            setCachedScrape(cacheKey, { scrapeResult, deterministic });
+          }
+        }
 
         // 2. event: screenshot
         send("screenshot", {
@@ -249,20 +343,24 @@ export async function POST(request: Request): Promise<Response> {
         });
 
         // 3. event: deterministic
-        const deterministic = runDeterministicAnalysis(scrapeResult);
         send("deterministic", deterministic);
 
         // Etapa intermediária antes da resposta da IA
-        send("status", {
-          status: "analyzing_ai",
-          message:
-            mode === "full"
-              ? "Analisando todas as seções capturadas com Gemini..."
-              : "Gerando DNA visual, wireframe, auditoria de UX e redesign com Gemini...",
-        });
+        if (!cachedScrape) {
+          send("status", {
+            status: "analyzing_ai",
+            message:
+              mode === "full"
+                ? "Gerando redesign completo (5 blocos), wireframe e auditoria com Gemini..."
+                : "Gerando DNA visual, wireframe, auditoria de UX e redesign com Gemini...",
+          });
+        }
 
-        // 4. event: ai_complete
-        const aiResult = await analyzeWithGemini({
+        // 4. event: ai_complete (no modo "full", dispara 2 chamadas paralelas: JSON leve + HTML puro)
+        let aiResult: AnalysisResult;
+        let modelUsed: string;
+
+        const baseAiInput = {
           url: scrapeResult.finalUrl,
           title: scrapeResult.title,
           screenshotBase64: scrapeResult.screenshotBase64,
@@ -270,7 +368,124 @@ export async function POST(request: Request): Promise<Response> {
           pageSections: scrapeResult.pageSections,
           domTree: scrapeResult.domTree,
           deterministic,
-        });
+        };
+
+        let fallbackNotified = false;
+        const notifyFallbackOnce = (fromModel: string, toModel: string) => {
+          if (fallbackNotified) return;
+          fallbackNotified = true;
+          send("status", {
+            status: "analyzing_ai",
+            message: `${fromModel} sob alta demanda — continuando geração com ${toModel}...`,
+          });
+        };
+
+        if (mode === "full") {
+          const pipelineStart = Date.now();
+          const shouldReuseStructural = Boolean(parsedBody.data.reuseScrape);
+          const cachedStructural = shouldReuseStructural
+            ? getCachedStructural(cacheKey)
+            : null;
+
+          // Chamada 1: Análise Estrutural (reaproveita structuralCache apenas quando reuseScrape: true)
+          let structuralRes: {
+            result: StructuralAnalysisResult;
+            modelUsed: string;
+            durationMs: number;
+          };
+
+          if (cachedStructural) {
+            structuralRes = {
+              result: cachedStructural.result,
+              modelUsed: cachedStructural.modelUsed,
+              durationMs: 0,
+            };
+            console.log(
+              `[Analyze:full] Chamada 1 reaproveitada do structuralCache (${structuralRes.modelUsed}) — indo direto para Chamada 2`
+            );
+          } else {
+            structuralRes = await analyzeStructuralWithGemini({
+              ...baseAiInput,
+              onFallback: notifyFallbackOnce,
+            });
+            console.log(
+              `[Analyze:full] Chamada 1 (Estrutural JSON, ${scrapeResult.pageSections?.length ?? 1} faixas) concluída em ${(structuralRes.durationMs / 1000).toFixed(1)}s (${structuralRes.modelUsed})`
+            );
+            if (!scrapeResult.warning) {
+              setCachedStructural(cacheKey, {
+                result: structuralRes.result,
+                modelUsed: structuralRes.modelUsed,
+                durationMs: structuralRes.durationMs,
+              });
+            }
+          }
+
+          // Libera DNA Visual, Wireframe e Auditoria UX imediatamente via SSE
+          send("ai_analysis_complete", {
+            ...structuralRes.result,
+            redesign_hero: {
+              html_tailwind: "",
+              design_rationale: structuralRes.result.redesign_hero.design_rationale,
+            },
+            modelUsed: structuralRes.modelUsed,
+          });
+          send("status", {
+            status: "analyzing_ai",
+            message: cachedStructural
+              ? "DNA Visual, Wireframe e UX reaproveitados do cache! Gerando HTML do Redesign Completo..."
+              : `DNA Visual, Wireframe e UX prontos (${(structuralRes.durationMs / 1000).toFixed(1)}s)! Gerando HTML do Redesign Completo...`,
+          });
+
+          // Chamada 2: Redesign HTML puro com APENAS 1 imagem (fullPageScreenshot) + contexto 1:1 do Wireframe/Paleta
+          let htmlRes;
+          try {
+            htmlRes = await generateRedesignHtmlWithGemini({
+              ...baseAiInput,
+              pageSections: undefined,
+              structuralResult: structuralRes.result,
+              onFallback: notifyFallbackOnce,
+            });
+            console.log(
+              `[Analyze:full] Chamada 2 (Redesign HTML, 1 imagem) concluída em ${(htmlRes.durationMs / 1000).toFixed(1)}s (${htmlRes.modelUsed})`
+            );
+          } catch (htmlErr) {
+            const totalAiMs = Date.now() - pipelineStart;
+            console.log(
+              `[Analyze:full] Chamada 2 falhou após ${(totalAiMs / 1000).toFixed(1)}s totais (mantendo 3 abas preenchidas)`
+            );
+            const classified = classifyError(htmlErr);
+            send("error", {
+              ...classified,
+              partialAnalysis: true,
+              message: `DNA Visual, Wireframe e Auditoria UX foram concluídos, mas o HTML do Redesign falhou: ${classified.message}`,
+            });
+            return;
+          }
+
+          const totalAiMs = Date.now() - pipelineStart;
+          console.log(
+            `[Analyze:full] Tempo total pipeline sequencial: ${(totalAiMs / 1000).toFixed(1)}s`
+          );
+
+          aiResult = {
+            ...structuralRes.result,
+            redesign_hero: {
+              html_tailwind: htmlRes.htmlTailwind,
+              design_rationale: structuralRes.result.redesign_hero.design_rationale,
+            },
+          };
+          modelUsed =
+            structuralRes.modelUsed === htmlRes.modelUsed
+              ? structuralRes.modelUsed
+              : `${structuralRes.modelUsed} + ${htmlRes.modelUsed}`;
+        } else {
+          const singleRes = await analyzeWithGemini({
+            ...baseAiInput,
+            onFallback: notifyFallbackOnce,
+          });
+          aiResult = singleRes.result;
+          modelUsed = singleRes.modelUsed;
+        }
 
         // Não grava no cache quando houver aviso de bloqueio/redirect/login wall
         if (!scrapeResult.warning) {
@@ -282,10 +497,11 @@ export async function POST(request: Request): Promise<Response> {
             finalUrl: scrapeResult.finalUrl,
             deterministic,
             aiResult,
+            modelUsed,
           });
         }
 
-        send("ai_complete", aiResult);
+        send("ai_complete", { ...aiResult, modelUsed });
       } catch (error) {
         // 5. event: error
         send("error", classifyError(error));

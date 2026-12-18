@@ -391,7 +391,8 @@ export async function scrapePage(
 
         const chunkBuffer = await page.screenshot({
           type: "jpeg",
-          quality: 58,
+          quality: 45,
+          scale: "css",
           fullPage: true,
           clip: {
             x: 0,
