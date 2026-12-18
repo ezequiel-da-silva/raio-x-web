@@ -325,11 +325,21 @@ export async function scrapePage(
       });
 
       const targetScrollMax = Math.min(totalHeight, maxFullHeight);
+      let lastScrolledY = 0;
       for (let y = scrollStep; y < targetScrollMax; y += scrollStep) {
         await page.evaluate((pos) => {
           window.scrollTo({ top: pos, behavior: "instant" });
         }, y);
+        lastScrolledY = y;
         await page.waitForTimeout(250);
+      }
+
+      // Garante um passo final até targetScrollMax quando a página ultrapassa a primeira dobra
+      if (targetScrollMax > VIEWPORT.height && lastScrolledY < targetScrollMax) {
+        await page.evaluate((pos) => {
+          window.scrollTo({ top: pos, behavior: "instant" });
+        }, targetScrollMax);
+        await page.waitForTimeout(350);
       }
 
       // Retorna ao topo e limpa novamente possíveis popups/banners que abriram no scroll
@@ -353,7 +363,7 @@ export async function scrapePage(
 
       const fullBuffer = await page.screenshot({
         type: "jpeg",
-        quality: 70,
+        quality: 60,
         fullPage: true,
         clip: {
           x: 0,

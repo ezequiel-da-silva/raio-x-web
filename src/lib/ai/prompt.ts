@@ -45,6 +45,37 @@ export interface BuildUserPromptInput {
   hasFullPageScreenshot?: boolean;
 }
 
+function selectDomSample(
+  domTree: DomNodeSummary[],
+  hasFullPageScreenshot?: boolean
+): DomNodeSummary[] {
+  if (!hasFullPageScreenshot) {
+    return domTree.slice(0, 75);
+  }
+
+  const aboveFold = domTree.filter((node) => node.boundingBox.y <= 900).slice(0, 45);
+  const belowFoldPool = domTree
+    .filter((node) => node.boundingBox.y > 900 && node.boundingBox.y <= 3600)
+    .sort((a, b) => a.boundingBox.y - b.boundingBox.y);
+
+  const maxBelow = 45;
+  let belowFold: DomNodeSummary[];
+  if (belowFoldPool.length <= maxBelow) {
+    belowFold = belowFoldPool;
+  } else {
+    const step = belowFoldPool.length / maxBelow;
+    belowFold = Array.from({ length: maxBelow }, (_, idx) => {
+      const targetIndex = Math.min(
+        belowFoldPool.length - 1,
+        Math.floor(idx * step)
+      );
+      return belowFoldPool[targetIndex];
+    });
+  }
+
+  return [...aboveFold, ...belowFold];
+}
+
 export function buildUserPrompt({
   url,
   title,
@@ -63,7 +94,8 @@ export function buildUserPrompt({
     ].join("\n");
   }
 
-  const compactDom = domTree.slice(0, 75).map((node) => ({
+  const sampledNodes = selectDomSample(domTree, hasFullPageScreenshot);
+  const compactDom = sampledNodes.map((node) => ({
     tag: node.tag,
     text: node.text,
     box: {

@@ -1,0 +1,161 @@
+import type { AnalysisResult } from "@/lib/ai/schema";
+import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
+
+export type SavedAnalysisMode = "fold" | "full" | "upload";
+
+export interface SavedAnalysis {
+  id: string;
+  createdAt: string;
+  url: string;
+  title: string;
+  mode: SavedAnalysisMode;
+  screenshot: string;
+  mimeType?: string;
+  fullPageScreenshot?: string;
+  deterministic?: DeterministicAnalysis;
+  result: AnalysisResult;
+}
+
+export type SaveAnalysisInput = Omit<SavedAnalysis, "id" | "createdAt"> & {
+  id?: string;
+  createdAt?: string;
+};
+
+const DB_NAME = "raiox_web_db";
+const DB_VERSION = 1;
+const STORE_NAME = "analyses";
+const MAX_STORED_ANALYSES = 30;
+
+function isIndexedDbAvailable(): boolean {
+  return typeof window !== "undefined" && typeof window.indexedDB !== "undefined";
+}
+
+function generateId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `raiox-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function openDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (!isIndexedDbAvailable()) {
+      reject(new Error("IndexedDB não está disponível neste ambiente."));
+      return;
+    }
+
+    const request = window.indexedDB.open(DB_NAME, DB_VERSION);
+
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        const store = db.createObjectStore(STORE_NAME, { keyPath: "id" });
+        store.createIndex("createdAt", "createdAt", { unique: false });
+      }
+    };
+
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () =>
+      reject(request.error ?? new Error("Falha ao abrir banco local IndexedDB."));
+  });
+}
+
+function runTransaction<T>(
+  mode: IDBTransactionMode,
+  executor: (store: IDBObjectStore) => IDBRequest<T>
+): Promise<T> {
+  return openDatabase().then(
+    (db) =>
+      new Promise<T>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, mode);
+        const store = tx.objectStore(STORE_NAME);
+        const request = executor(store);
+
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () =>
+          reject(request.error ?? new Error("Erro na operação do IndexedDB."));
+
+        tx.oncomplete = () => db.close();
+        tx.onabort = () => {
+          db.close();
+          reject(tx.error ?? new Error("Transação do IndexedDB abortada."));
+        };
+      })
+  );
+}
+
+export async function listAnalyses(): Promise<SavedAnalysis[]> {
+  if (!isIndexedDbAvailable()) return [];
+
+  try {
+    const items = await runTransaction<SavedAnalysis[]>("readonly", (store) =>
+      store.getAll()
+    );
+    return items.sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  } catch {
+    return [];
+  }
+}
+
+export async function getAnalysisById(id: string): Promise<SavedAnalysis | null> {
+  if (!isIndexedDbAvailable()) return null;
+
+  try {
+    const item = await runTransaction<SavedAnalysis | undefined>(
+      "readonly",
+      (store) => store.get(id)
+    );
+    return item ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveAnalysis(
+  input: SaveAnalysisInput
+): Promise<SavedAnalysis | null> {
+  if (!isIndexedDbAvailable()) return null;
+
+  const entry: SavedAnalysis = {
+    ...input,
+    id: input.id || generateId(),
+    createdAt: input.createdAt || new Date().toISOString(),
+  };
+
+  try {
+    await runTransaction("readwrite", (store) => store.put(entry));
+
+    // Retenção automática: mantém apenas as últimas MAX_STORED_ANALYSES análises
+    const all = await listAnalyses();
+    if (all.length > MAX_STORED_ANALYSES) {
+      const toDelete = all.slice(MAX_STORED_ANALYSES);
+      await Promise.all(toDelete.map((old) => deleteAnalysis(old.id)));
+    }
+
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteAnalysis(id: string): Promise<void> {
+  if (!isIndexedDbAvailable()) return;
+
+  try {
+    await runTransaction("readwrite", (store) => store.delete(id));
+  } catch {
+    // Ignora falhas silenciosamente
+  }
+}
+
+export async function clearHistory(): Promise<void> {
+  if (!isIndexedDbAvailable()) return;
+
+  try {
+    await runTransaction("readwrite", (store) => store.clear());
+  } catch {
+    // Ignora falhas silenciosamente
+  }
+}

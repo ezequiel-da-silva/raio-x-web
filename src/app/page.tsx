@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import {
   ScanSearch,
   Palette,
@@ -14,14 +14,24 @@ import {
   ChevronUp,
   Loader2,
   ImagePlus,
+  History,
 } from "lucide-react";
 import type { AnalysisResult } from "@/lib/ai/schema";
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
+import {
+  clearHistory,
+  deleteAnalysis,
+  listAnalyses,
+  saveAnalysis,
+  type SavedAnalysis,
+} from "@/lib/storage/history";
 import {
   UrlInputBar,
   type AnalysisMode,
   type AnalysisStage,
 } from "@/components/UrlInputBar";
+import { HistoryDrawer } from "@/components/HistoryDrawer";
+import { CompareView } from "@/components/CompareView";
 import { VisualDnaTab } from "@/components/tabs/VisualDnaTab";
 import { WireframeTab } from "@/components/tabs/WireframeTab";
 import { UxAuditTab } from "@/components/tabs/UxAuditTab";
@@ -61,8 +71,36 @@ export default function HomePage() {
   const [aiResult, setAiResult] = useState<AnalysisResult | null>(null);
   const [showPreview, setShowPreview] = useState(true);
 
+  // Fase 2: Histórico local (IndexedDB) + Modo Comparação
+  const [history, setHistory] = useState<SavedAnalysis[]>([]);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [selectedCompareIds, setSelectedCompareIds] = useState<string[]>([]);
+  const [comparePair, setComparePair] = useState<[SavedAnalysis, SavedAnalysis] | null>(
+    null
+  );
+
   const abortControllerRef = useRef<AbortController | null>(null);
   const bannerFileInputRef = useRef<HTMLInputElement | null>(null);
+  const previewScrollRef = useRef<HTMLDivElement | null>(null);
+  const latestScreenshotRef = useRef<ScreenshotPayload | null>(null);
+  const latestDeterministicRef = useRef<DeterministicAnalysis | null>(null);
+  const activeRunModeRef = useRef<AnalysisMode>("fold");
+
+  const refreshHistory = useCallback(async () => {
+    const items = await listAnalyses();
+    setHistory(items);
+  }, []);
+
+  useEffect(() => {
+    void refreshHistory();
+  }, [refreshHistory]);
+
+  const handlePreviewVariantChange = useCallback((variant: "hero" | "full") => {
+    setPreviewVariant(variant);
+    if (previewScrollRef.current) {
+      previewScrollRef.current.scrollTop = 0;
+    }
+  }, []);
 
   const isLoading =
     stage === "scraping" ||
@@ -109,13 +147,19 @@ export default function HomePage() {
       if (data.message) setStatusMessage(data.message);
     } else if (eventName === "screenshot") {
       const data = payload as ScreenshotPayload;
+      latestScreenshotRef.current = data;
       setScreenshotData(data);
       setPreviewVariant("hero");
       setShowPreview(true);
       setStage("screenshot");
-      setStatusMessage("Captura Above the Fold concluída. Extraindo cores e fontes...");
+      setStatusMessage(
+        data.fullPageScreenshot
+          ? "Capturas Hero + Página Completa concluídas. Extraindo cores e fontes..."
+          : "Captura Above the Fold concluída. Extraindo cores e fontes..."
+      );
     } else if (eventName === "deterministic") {
       const data = payload as DeterministicAnalysis;
+      latestDeterministicRef.current = data;
       setDeterministic(data);
       setStage("deterministic");
       setStatusMessage("DNA local extraído. Iniciando análise multimodal com Gemini...");
@@ -124,6 +168,21 @@ export default function HomePage() {
       setAiResult(data);
       setStage("complete");
       setStatusMessage("Análise completa! Explore as 4 abas abaixo.");
+
+      // Salva automaticamente no IndexedDB (pula quando houver warning de BOT_OR_LOGIN_WALL)
+      const shot = latestScreenshotRef.current;
+      if (shot && !shot.warning) {
+        void saveAnalysis({
+          url: shot.finalUrl,
+          title: shot.title || shot.finalUrl,
+          mode: activeRunModeRef.current,
+          screenshot: shot.screenshot,
+          mimeType: shot.mimeType,
+          fullPageScreenshot: shot.fullPageScreenshot,
+          deterministic: latestDeterministicRef.current ?? undefined,
+          result: data,
+        }).then(() => refreshHistory());
+      }
     } else if (eventName === "error") {
       const data = payload as { message?: string };
       setStage("error");
@@ -131,7 +190,9 @@ export default function HomePage() {
       setErrorMessage(msg);
       setStatusMessage(msg);
     }
-  }, []);
+    },
+    [refreshHistory]
+  );
 
   const handleAnalyze = useCallback(
     async (url: string) => {
@@ -139,6 +200,10 @@ export default function HomePage() {
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
+      activeRunModeRef.current = mode;
+      latestScreenshotRef.current = null;
+      latestDeterministicRef.current = null;
+      setComparePair(null);
       setErrorMessage(null);
       setScreenshotData(null);
       setDeterministic(null);
@@ -224,6 +289,7 @@ export default function HomePage() {
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
+      setComparePair(null);
       setErrorMessage(null);
       setDeterministic(null);
       setAiResult(null);
@@ -272,6 +338,15 @@ export default function HomePage() {
         setAiResult(data);
         setStage("complete");
         setStatusMessage("Análise visual do print concluída! Explore as 4 abas abaixo.");
+
+        void saveAnalysis({
+          url: contextUrl || "print-manual",
+          title: file.name,
+          mode: "upload",
+          screenshot: base64,
+          mimeType: file.type,
+          result: data,
+        }).then(() => refreshHistory());
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
           return;
@@ -289,8 +364,68 @@ export default function HomePage() {
         }
       }
     },
-    []
+    [refreshHistory]
   );
+
+  const handleOpenSavedAnalysis = useCallback((saved: SavedAnalysis) => {
+    setComparePair(null);
+    setErrorMessage(null);
+    setScreenshotData({
+      screenshot: saved.screenshot,
+      mimeType: saved.mimeType,
+      fullPageScreenshot: saved.fullPageScreenshot,
+      title: saved.title,
+      finalUrl: saved.url,
+    });
+    setDeterministic(saved.deterministic ?? null);
+    setAiResult(saved.result);
+    setPreviewVariant("hero");
+    setShowPreview(true);
+    setActiveTab("visual_dna");
+    setStage("complete");
+    setStatusMessage("Análise carregada do histórico local.");
+    setIsHistoryOpen(false);
+  }, []);
+
+  const handleDeleteSavedAnalysis = useCallback(
+    async (id: string) => {
+      await deleteAnalysis(id);
+      setSelectedCompareIds((prev) => prev.filter((item) => item !== id));
+      setComparePair((prev) =>
+        prev && (prev[0].id === id || prev[1].id === id) ? null : prev
+      );
+      await refreshHistory();
+    },
+    [refreshHistory]
+  );
+
+  const handleClearAllHistory = useCallback(async () => {
+    await clearHistory();
+    setSelectedCompareIds([]);
+    setComparePair(null);
+    await refreshHistory();
+  }, [refreshHistory]);
+
+  const handleToggleCompareId = useCallback((id: string) => {
+    setSelectedCompareIds((prev) => {
+      if (prev.includes(id)) {
+        return prev.filter((item) => item !== id);
+      }
+      if (prev.length >= 2) {
+        return [prev[1], id];
+      }
+      return [...prev, id];
+    });
+  }, []);
+
+  const handleStartCompare = useCallback(() => {
+    if (selectedCompareIds.length !== 2) return;
+    const itemA = history.find((h) => h.id === selectedCompareIds[0]);
+    const itemB = history.find((h) => h.id === selectedCompareIds[1]);
+    if (!itemA || !itemB) return;
+    setComparePair([itemA, itemB]);
+    setIsHistoryOpen(false);
+  }, [history, selectedCompareIds]);
 
   const handleBannerFileChange = useCallback(
     (e: ChangeEvent<HTMLInputElement>) => {
@@ -323,8 +458,18 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="text-xs text-zinc-500 font-mono hidden sm:block">
-            Playwright · Gemini 3.5 Flash Lite · SSE
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-zinc-500 font-mono hidden md:block">
+              Playwright · Gemini 3.5 Flash Lite · SSE
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsHistoryOpen(true)}
+              className="inline-flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 transition hover:border-zinc-700 hover:bg-zinc-800 hover:text-white cursor-pointer"
+            >
+              <History className="h-4 w-4 text-indigo-400" />
+              Histórico ({history.length})
+            </button>
           </div>
         </div>
       </header>
@@ -366,8 +511,16 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* Preview do site capturado + Navegação por 4 abas */}
-        {hasAnyResults && (
+        {/* Modo Comparação Lado a Lado (A vs B) */}
+        {comparePair ? (
+          <CompareView
+            analysisA={comparePair[0]}
+            analysisB={comparePair[1]}
+            onBack={() => setComparePair(null)}
+          />
+        ) : (
+          /* Preview do site capturado + Navegação por 4 abas */
+          hasAnyResults && (
           <section className="space-y-6">
             {screenshotData && (
               <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/60">
@@ -430,11 +583,11 @@ export default function HomePage() {
                 {showPreview && (
                   <div className="border-t border-zinc-800 bg-zinc-950/70 p-4 space-y-3">
                     {screenshotData.fullPageScreenshot && (
-                      <div className="flex items-center justify-center gap-2">
+                      <div className="flex flex-wrap items-center justify-center gap-3">
                         <div className="inline-flex rounded-xl border border-zinc-800 bg-zinc-900 p-1 text-xs">
                           <button
                             type="button"
-                            onClick={() => setPreviewVariant("hero")}
+                            onClick={() => handlePreviewVariantChange("hero")}
                             className={`rounded-lg px-3 py-1 font-medium transition cursor-pointer ${
                               previewVariant === "hero"
                                 ? "bg-indigo-500 text-white"
@@ -445,7 +598,7 @@ export default function HomePage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => setPreviewVariant("full")}
+                            onClick={() => handlePreviewVariantChange("full")}
                             className={`rounded-lg px-3 py-1 font-medium transition cursor-pointer ${
                               previewVariant === "full"
                                 ? "bg-indigo-500 text-white"
@@ -455,10 +608,17 @@ export default function HomePage() {
                             Página Completa
                           </button>
                         </div>
+
+                        {previewVariant === "full" && (
+                          <span className="rounded-full border border-zinc-700/80 bg-zinc-900/90 px-2.5 py-1 font-mono text-[11px] text-zinc-400">
+                            1440×3600 · role para inspecionar
+                          </span>
+                        )}
                       </div>
                     )}
 
                     <div
+                      ref={previewScrollRef}
                       className={`mx-auto max-w-4xl overflow-hidden rounded-xl border border-zinc-800 shadow-lg shadow-black/40 ${
                         previewVariant === "full" && screenshotData.fullPageScreenshot
                           ? "max-h-[600px] overflow-y-auto"
@@ -581,8 +741,23 @@ export default function HomePage() {
               )}
             </div>
           </section>
+          )
         )}
       </main>
+
+      <HistoryDrawer
+        isOpen={isHistoryOpen}
+        onClose={() => setIsHistoryOpen(false)}
+        analyses={history}
+        selectedCompareIds={selectedCompareIds}
+        onToggleCompareId={handleToggleCompareId}
+        onOpenAnalysis={handleOpenSavedAnalysis}
+        onDeleteAnalysis={handleDeleteSavedAnalysis}
+        onClearHistory={() => {
+          void handleClearAllHistory();
+        }}
+        onStartCompare={handleStartCompare}
+      />
     </div>
   );
 }
