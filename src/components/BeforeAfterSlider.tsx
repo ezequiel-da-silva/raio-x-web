@@ -15,6 +15,8 @@ const VIRTUAL_WIDTH = 1440;
 const HERO_VIRTUAL_HEIGHT = 900;
 const FULL_VIRTUAL_HEIGHT = 3000;
 const MOBILE_WIDTH = 390;
+const MOBILE_HERO_HEIGHT = 680;
+const MOBILE_FULL_HEIGHT = 2400;
 
 function sanitizeCssColor(color?: string): string {
   if (!color) return "#08090A";
@@ -41,6 +43,7 @@ export function BeforeAfterSlider({
 
   const isScrollMode = Boolean(fullPageScreenshotBase64);
   const virtualHeight = isScrollMode ? FULL_VIRTUAL_HEIGHT : HERO_VIRTUAL_HEIGHT;
+  const mobileContentHeight = isScrollMode ? MOBILE_FULL_HEIGHT : MOBILE_HERO_HEIGHT;
   const safeSurface = sanitizeCssColor(surfaceColor);
 
   useEffect(() => {
@@ -99,7 +102,7 @@ export function BeforeAfterSlider({
         padding: 0;
         background-color: ${safeSurface};
         width: 100%;
-        min-height: 100%;
+        min-height: ${mobileContentHeight}px;
         overflow-x: hidden;
       }
     </style>
@@ -108,7 +111,7 @@ export function BeforeAfterSlider({
     ${redesignHtmlTailwind}
   </body>
 </html>`;
-  }, [redesignHtmlTailwind, safeSurface]);
+  }, [redesignHtmlTailwind, safeSurface, mobileContentHeight]);
 
   const updatePositionFromClientX = useCallback((clientX: number) => {
     const rect = containerRef.current?.getBoundingClientRect();
@@ -151,21 +154,40 @@ export function BeforeAfterSlider({
       ? `data:image/jpeg;base64,${fullPageScreenshotBase64}`
       : `data:${originalScreenshotMimeType};base64,${originalScreenshotBase64}`;
 
+  const renderSliderOverlay = () => (
+    <div
+      role="slider"
+      tabIndex={0}
+      aria-label="Comparador Antes e Depois"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(position)}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={() => setIsDragging(false)}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowLeft") setPosition((p) => Math.max(0, p - 4));
+        if (e.key === "ArrowRight") setPosition((p) => Math.min(100, p + 4));
+      }}
+      style={{ left: `${position}%` }}
+      className="absolute top-0 bottom-0 z-30 -translate-x-1/2 cursor-ew-resize touch-none select-none focus:outline-none group"
+    >
+      <div className="h-full w-0.5 bg-white shadow-[0_0_10px_rgba(0,0,0,0.85)]" />
+      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-indigo-600 text-white shadow-[0_0_0_1px_rgba(0,0,0,0.45),0_4px_16px_rgba(0,0,0,0.55)] transition group-hover:scale-110 group-hover:bg-indigo-500 group-focus-visible:ring-2 group-focus-visible:ring-indigo-300">
+        <MoveHorizontal className="h-4 w-4" />
+      </div>
+    </div>
+  );
+
   return (
     <div className="space-y-2.5">
-      {/* Barra superior externa com rótulos + seletor Desktop / Mobile */}
+      {/* Barra superior externa com rótulos + seletor Desktop / Mobile + porcentagem */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3.5 py-2">
-        {deviceView === "desktop" ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-950 px-2.5 py-0.5 text-xs font-medium text-zinc-100">
-            <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
-            Antes · Original
-          </span>
-        ) : (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/35 bg-indigo-950/70 px-2.5 py-0.5 text-xs font-medium text-indigo-200">
-            <Smartphone className="h-3.5 w-3.5 text-indigo-400" />
-            Prévia Mobile · 390px
-          </span>
-        )}
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-950 px-2.5 py-0.5 text-xs font-medium text-zinc-100">
+          <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
+          Antes · Original
+        </span>
 
         <div className="flex flex-wrap items-center gap-2.5">
           <div
@@ -199,11 +221,9 @@ export function BeforeAfterSlider({
             </button>
           </div>
 
-          {deviceView === "desktop" && (
-            <span className="font-mono text-[11px] text-zinc-400">
-              Original {Math.round(position)}% · Redesign {Math.round(100 - position)}%
-            </span>
-          )}
+          <span className="font-mono text-[11px] text-zinc-400">
+            Original {Math.round(position)}% · Redesign {Math.round(100 - position)}%
+          </span>
         </div>
 
         <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/35 bg-indigo-950/70 px-2.5 py-0.5 text-xs font-medium text-indigo-200">
@@ -219,7 +239,7 @@ export function BeforeAfterSlider({
       )}
 
       {deviceView === "mobile" ? (
-        /* Moldura Smartphone 390px centralizada com scroll interno */
+        /* Moldura Smartphone 390px centralizada com comparador Antes/Depois e scroll interno */
         <div className="flex flex-col items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-950/70 py-6 px-4">
           <div className="w-full max-w-[390px] overflow-hidden rounded-[2.25rem] border-[6px] border-zinc-800 bg-zinc-950 shadow-2xl shadow-black/60 ring-1 ring-zinc-700/60">
             {/* Barra superior estilo smartphone */}
@@ -229,16 +249,59 @@ export function BeforeAfterSlider({
               <span>390px</span>
             </div>
 
-            <iframe
-              title="Prévia Mobile do Redesign (390px)"
-              sandbox="allow-scripts"
-              srcDoc={mobileIframeSrcDoc}
-              style={{ backgroundColor: safeSurface }}
-              className="block h-[680px] w-full border-0"
-            />
+            {/* Área visível do smartphone com divisor fixo e conteúdo rolável */}
+            <div className="relative h-[680px] w-full overflow-hidden">
+              <div
+                ref={scrollFrameRef}
+                className="h-full w-full overflow-y-auto overflow-x-hidden"
+              >
+                <div
+                  ref={containerRef}
+                  onPointerDown={handlePointerDown}
+                  onPointerMove={handlePointerMove}
+                  onPointerUp={handlePointerUp}
+                  onPointerCancel={() => setIsDragging(false)}
+                  style={{ height: `${mobileContentHeight}px` }}
+                  className="relative w-full select-none"
+                >
+                  {/* Camada base (Direita / Depois): Redesign IA responsivo 390px */}
+                  <div
+                    style={{ backgroundColor: safeSurface }}
+                    className="absolute inset-0 overflow-hidden"
+                  >
+                    <iframe
+                      title="Prévia Mobile do Redesign (390px)"
+                      sandbox="allow-scripts"
+                      srcDoc={mobileIframeSrcDoc}
+                      style={{
+                        height: `${mobileContentHeight}px`,
+                        backgroundColor: safeSurface,
+                      }}
+                      className={`block w-full border-0 ${isDragging ? "pointer-events-none" : ""}`}
+                    />
+                  </div>
+
+                  {/* Camada superior recortada (Esquerda / Antes): Screenshot Original */}
+                  <div
+                    className="absolute inset-0 pointer-events-none"
+                    style={{ clipPath: `inset(0 ${100 - position}% 0 0)` }}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={activeOriginalSrc}
+                      alt="Captura original do site analisado (comparação mobile)"
+                      draggable={false}
+                      className="h-full w-full object-cover object-top"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {renderSliderOverlay()}
+            </div>
           </div>
-          <p className="mt-3 font-mono text-[11px] text-zinc-500">
-            Role dentro do smartphone para validar a responsividade mobile do Tailwind gerado
+          <p className="mt-3 text-center font-mono text-[11px] text-zinc-500">
+            Arraste o divisor para comparar Original vs. Redesign em 390px · role dentro do smartphone
           </p>
         </div>
       ) : (
@@ -296,30 +359,7 @@ export function BeforeAfterSlider({
             </div>
           </div>
 
-          {/* Linha divisória e handle sempre centralizados verticalmente na área visível */}
-          <div
-            role="slider"
-            tabIndex={0}
-            aria-label="Comparador Antes e Depois"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(position)}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={() => setIsDragging(false)}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowLeft") setPosition((p) => Math.max(0, p - 4));
-              if (e.key === "ArrowRight") setPosition((p) => Math.min(100, p + 4));
-            }}
-            style={{ left: `${position}%` }}
-            className="absolute top-0 bottom-0 z-30 -translate-x-1/2 cursor-ew-resize touch-none select-none focus:outline-none group"
-          >
-            <div className="h-full w-0.5 bg-white shadow-[0_0_10px_rgba(0,0,0,0.85)]" />
-            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-indigo-600 text-white shadow-[0_0_0_1px_rgba(0,0,0,0.45),0_4px_16px_rgba(0,0,0,0.55)] transition group-hover:scale-110 group-hover:bg-indigo-500 group-focus-visible:ring-2 group-focus-visible:ring-indigo-300">
-              <MoveHorizontal className="h-4 w-4" />
-            </div>
-          </div>
+          {renderSliderOverlay()}
         </div>
       )}
     </div>

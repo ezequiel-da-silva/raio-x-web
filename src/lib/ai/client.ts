@@ -121,6 +121,7 @@ export async function analyzeWithGemini(
             responseMimeType: "application/json",
             responseJsonSchema,
             temperature: 0.35,
+            ...(input.fullPageScreenshotBase64 ? { maxOutputTokens: 8192 } : {}),
           },
         });
         break;

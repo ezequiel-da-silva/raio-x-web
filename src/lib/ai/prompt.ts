@@ -36,11 +36,18 @@ Diretrizes por seção:
 5. redesign_hero:
    - html_tailwind: gere o HTML do redesign usando exclusivamente classes utilitárias responsivas do Tailwind CSS (incluindo breakpoints mobile-first como sm:, md:, lg:), respeitando rigorosamente o modo de análise informado no prompt do usuário:
      * MODO RÁPIDO (mode === "fold", sem captura de página completa): gere APENAS a primeira dobra (Header/Navbar minimalista + seção Hero ocupando bem uma viewport 1440x900 com "min-h-[900px] flex flex-col" no container raiz e "my-auto" no conteúdo principal).
-     * MODO COMPLETO (mode === "full", com captura de página completa): gere o REDESIGN COMPLETO DA LANDING PAGE acompanhando as seções mapeadas em wireframe_blocks (Header, Hero, Prova Social/Logos, Grade de Features/Soluções, Seção de IA/Diferenciais, CTA Final e Rodapé).
+     * MODO COMPLETO (mode === "full", com captura de página completa): você DEVE gerar no mínimo 5 blocos HTML distintos e completos em sequência dentro do redesign_hero.html_tailwind:
+       1. <header> + <section> Hero (proposta de valor + CTAs + mockup/visual principal)
+       2. <section> Prova Social / Logos de clientes
+       3. <section> Grade de Recursos / Soluções (mínimo 3 cards lado a lado em desktop com md:grid-cols-3)
+       4. <section> Diferenciais / Seção de IA ou Destaque do Produto
+       5. <section> CTA Final + <footer> completo com colunas de links.
+       Não pare após a Hero — entregue a landing page inteira com espaçamento vertical realista (py-16/py-24).
    - Regras críticas para html_tailwind (ambos os modos):
      * Retorne apenas o fragmento HTML do conteúdo (ex: <div class="min-h-[900px] flex flex-col ...">...</div>), sem tags <html>, <head> ou <script>, FORMATADO em múltiplas linhas com indentação limpa de 2 espaços (nunca minificado).
      * Use 100% do MESMO IDIOMA da página original analisada em todos os textos, menus, CTAs e rodapé do redesign (ex: se a página original estiver em inglês, todo o HTML do redesign deve estar em inglês; se estiver em português, em português).
      * Aplique classes responsivas do Tailwind (sm:, md:, lg:, grids e padding adaptáveis) para que o código fique excelente tanto em Desktop (1440px) quanto em Mobile (390px) sem overflow horizontal.
+     * Em qualquer barra de anúncio superior (top banner), navbar ou faixa de badges, use "flex-wrap justify-center gap-x-3 gap-y-1 text-center" em telas pequenas (390px) para evitar texto espremido em colunas estreitas no Mobile.
      * Preserve a marca, o nicho, o esquema claro/escuro (background/surface coerente) e a essência do produto original, elevando drasticamente a hierarquia visual, espaçamento, contraste WCAG, tipografia e clareza do CTA.
      * NÃO use URLs de imagens externas que possam quebrar; se precisar de elementos visuais ou mockup, construa com HTML/Tailwind puro (cards, gráficos estilizados, badges, gradientes sutis) ou SVG inline simples.
      * REGRA CONDICIONAL PARA E-COMMERCE (quando metadata.page_type for "product_page"): em vez de gerar um Hero genérico de SaaS, estruture uma Página de Produto moderna e focada em conversão contendo: barra de navegação com busca, galeria/mockup visual do produto à esquerda, e coluna de compra à direita com título do produto, avaliação em estrelas, selo de desconto, preço à vista (PIX) e parcelado em destaque, campo de cálculo de frete/CEP e botões claros de "Comprar agora" e "Adicionar ao carrinho".
@@ -129,7 +136,7 @@ export function buildUserPrompt({
         `- Imagem 1 (above_the_fold): captura da primeira dobra Desktop (1440x900).`,
         `- Imagem 2 (full_page_overview): visão completa da página com scroll (até 3600px de altura).`,
         `REGRAS IMPORTANTES PARA O MODO COMPLETO (mode === "full"):`,
-        `* O campo redesign_hero.html_tailwind deve gerar o REDESIGN COMPLETO DA LANDING PAGE acompanhando as seções mapeadas em wireframe_blocks (Header, Hero, Prova Social/Logos, Grade de Features/Soluções, Seção de IA/Diferenciais, CTA Final e Rodapé), usando 100% do mesmo idioma da página original, classes responsivas Tailwind (md:, lg:) e formatado em múltiplas linhas.`,
+        `* O campo redesign_hero.html_tailwind DEVE conter no mínimo 5 blocos HTML distintos em sequência (1. <header> + <section> Hero; 2. <section> Prova Social/Logos; 3. <section> Grade de Recursos/Soluções com mínimo 3 cards em desktop; 4. <section> Diferenciais/IA; 5. <section> CTA Final + <footer> completo com colunas de links), com espaçamento vertical realista (py-16/py-24), usando 100% do mesmo idioma da página original e classes responsivas Tailwind (md:, lg:). Não pare após a Hero.`,
         `* Os campos wireframe_blocks e ux_audit devem analisar a PÁGINA INTEIRA (incluindo seções abaixo da dobra como prova social, benefícios, preços, FAQ, rodapé e fluxos de conversão).`,
       ]
     : [
