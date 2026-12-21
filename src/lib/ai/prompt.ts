@@ -198,7 +198,7 @@ REGRAS CRÍTICAS:
 - Use 100% do MESMO IDIOMA da página original analisada em todos os textos, menus, CTAs e rodapé.
 - Use classes responsivas Tailwind (sm:, md:, lg:) para ficar excelente em Desktop (1440px) e Mobile (390px) sem overflow horizontal.
 - HEADER MOBILE (< 640px): mantenha o <header> em UMA única linha compacta (h-16, flex items-center justify-between gap-2). Use "hidden md:flex" nos links de navegação e no botão secundário, mantendo no mobile apenas o logotipo + 1 CTA curto (whitespace-nowrap, px-3 py-1.5 text-xs sm:text-sm) ou ícone de menu — NUNCA quebre o header em 2 linhas nem deixe botões cortados em 390px.
-- FOOTER OBRIGATÓRIO: finalize SEMPRE com um <footer> compacto e estruturado (marca, colunas de links em grid-cols-2 md:grid-cols-4 e linha de copyright no mesmo idioma), mesmo quando a página tiver 5 ou mais seções.
+- FOOTER OBRIGATÓRIO: finalize SEMPRE com um <footer> compacto e estruturado (marca, colunas de links em grid-cols-2 md:grid-cols-4 e linha de copyright no mesmo idioma), mesmo quando a página tiver 5 ou mais seções. Se precisar economizar espaço/tokens, torne os cards intermediários mais concisos — NUNCA omita o <footer>.
 - Em qualquer barra de anúncio superior, navbar ou faixa de badges, use "flex-wrap justify-center gap-x-3 gap-y-1 text-center" em telas pequenas.
 - Preserve a marca, o nicho e o esquema claro/escuro (background/surface coerente) do site original, com espaçamento vertical realista (py-16/py-20).
 - MANTENHA O HTML CONCISO E LIMPO (~120 a 190 linhas): evite SVGs inline gigantes, ícones verbosos ou comentários HTML desnecessários. Use cards/badges/gradientes Tailwind limpos e SVGs mínimos (1–2 paths).
@@ -243,7 +243,7 @@ export function buildRedesignHtmlUserPrompt({
     : [];
 
   return [
-    `Gere o redesign completo em HTML + Tailwind CSS da página anexada (do <header> ao <footer>), seguindo rigorosamente a paleta, as fontes e a ordem das seções.`,
+    `Gere o redesign completo em HTML + Tailwind CSS da página anexada (OBRIGATORIAMENTE do <header> até um <footer> completo ao final), seguindo rigorosamente a paleta, as fontes e a ordem das seções.`,
     `URL: ${url}`,
     `Título: ${title || "(sem título)"}`,
     `Cores detectadas: ${deterministic.dominantColors.slice(0, 6).map((c) => c.hex).join(", ")}`,

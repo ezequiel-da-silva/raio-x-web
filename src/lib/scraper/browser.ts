@@ -108,6 +108,58 @@ function isPrivateOrLocalHost(hostname: string): boolean {
   return false;
 }
 
+const NAVIGATION_RETRY_DELAY_MS = 1_000;
+const TRANSIENT_NAV_ERROR_PATTERNS = [
+  "ERR_NAME_NOT_RESOLVED",
+  "ERR_CONNECTION_",
+  "ERR_TIMED_OUT",
+  "ERR_NETWORK_CHANGED",
+  "ERR_INTERNET_DISCONNECTED",
+];
+
+function isTransientNavigationError(message: string): boolean {
+  const upper = message.toUpperCase();
+  return TRANSIENT_NAV_ERROR_PATTERNS.some((pattern) => upper.includes(pattern));
+}
+
+function sanitizePlaywrightError(raw: string): string {
+  return raw
+    .replace(/\u001b\[[0-9;]*m/g, "")
+    .split(/Call log:/i)[0]
+    .replace(/^page\.goto:\s*/i, "")
+    .trim();
+}
+
+function formatNavigationError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const clean = sanitizePlaywrightError(raw);
+  const upper = clean.toUpperCase();
+
+  if (upper.includes("ERR_NAME_NOT_RESOLVED")) {
+    return "Não foi possível resolver o domínio do site (falha de DNS). Verifique sua conexão com a internet, VPN ou configurações de DNS e tente novamente.";
+  }
+
+  if (
+    upper.includes("ERR_CONNECTION_") ||
+    upper.includes("ERR_INTERNET_DISCONNECTED") ||
+    upper.includes("ERR_NETWORK_CHANGED")
+  ) {
+    return "Não foi possível conectar ao site. Verifique sua conexão com a internet, VPN ou DNS e tente novamente.";
+  }
+
+  if (upper.includes("ERR_TIMED_OUT") || clean.toLowerCase().includes("timeout")) {
+    return "Tempo limite de 30s excedido ao carregar a página. Verifique se o site está acessível e tente novamente.";
+  }
+
+  if (upper.includes("ERR_CERT_") || upper.includes("ERR_SSL_")) {
+    return "Não foi possível validar o certificado de segurança (HTTPS/SSL) do site.";
+  }
+
+  return clean
+    ? `Não foi possível acessar a URL (${clean}). Verifique o endereço e sua conexão.`
+    : "Não foi possível acessar a URL. Verifique o endereço e sua conexão.";
+}
+
 /**
  * Valida e normaliza a URL alvo (garante http/https e bloqueia IPs privados/locais contra SSRF).
  */
@@ -273,19 +325,26 @@ export async function scrapePage(
       return route.continue();
     });
 
-    try {
-      await page.goto(url, {
-        waitUntil: "domcontentloaded",
-        timeout: NAVIGATION_TIMEOUT_MS,
-      });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (message.toLowerCase().includes("timeout")) {
-        throw new Error(
-          "Tempo limite de 30s excedido ao carregar a página. Verifique se o site está acessível."
-        );
+    const maxNavAttempts = 2;
+    for (let attempt = 1; attempt <= maxNavAttempts; attempt++) {
+      try {
+        await page.goto(url, {
+          waitUntil: "domcontentloaded",
+          timeout: NAVIGATION_TIMEOUT_MS,
+        });
+        break;
+      } catch (err) {
+        const rawMessage = err instanceof Error ? err.message : String(err);
+        if (attempt < maxNavAttempts && isTransientNavigationError(rawMessage)) {
+          console.warn(
+            `[Scraper] Erro transitório ao acessar ${url} (tentativa ${attempt}/${maxNavAttempts}): ${sanitizePlaywrightError(rawMessage)}. Tentando novamente em ${NAVIGATION_RETRY_DELAY_MS}ms...`
+          );
+          onProgress?.("Instabilidade de rede/DNS detectada, tentando reconectar...");
+          await page.waitForTimeout(NAVIGATION_RETRY_DELAY_MS);
+          continue;
+        }
+        throw new Error(formatNavigationError(err));
       }
-      throw new Error(`Não foi possível acessar a URL: ${message}`);
     }
 
     // Aguarda breve estabilização de rede (máximo 1500ms) e fontes sem estourar o timeout
@@ -337,12 +396,25 @@ export async function scrapePage(
 
       const targetScrollMax = Math.min(totalHeight, maxFullHeight);
       let lastScrolledY = 0;
+      let prevDocHeight = totalHeight;
+      let stableSteps = 0;
       for (let y = scrollStep; y < targetScrollMax; y += scrollStep) {
-        await page.evaluate((pos) => {
+        const currentDocHeight = await page.evaluate((pos) => {
           window.scrollTo({ top: pos, behavior: "instant" });
+          return Math.max(
+            document.body?.scrollHeight || 0,
+            document.documentElement?.scrollHeight || 0
+          );
         }, y);
         lastScrolledY = y;
-        await page.waitForTimeout(220);
+        await page.waitForTimeout(130);
+        if (currentDocHeight === prevDocHeight && y >= targetScrollMax - scrollStep) {
+          stableSteps += 1;
+          if (stableSteps >= 2) break;
+        } else {
+          stableSteps = 0;
+          prevDocHeight = currentDocHeight;
+        }
       }
 
       // Garante um passo final até targetScrollMax quando a página ultrapassa a primeira dobra
@@ -350,7 +422,7 @@ export async function scrapePage(
         await page.evaluate((pos) => {
           window.scrollTo({ top: pos, behavior: "instant" });
         }, targetScrollMax);
-        await page.waitForTimeout(300);
+        await page.waitForTimeout(180);
       }
 
       // Retorna ao topo e limpa novamente possíveis popups/banners que abriram no scroll
@@ -358,7 +430,7 @@ export async function scrapePage(
         window.scrollTo({ top: 0, behavior: "instant" });
       });
       await page.evaluate(hideOverlaysBeforeScreenshot);
-      await page.waitForTimeout(250);
+      await page.waitForTimeout(150);
 
       const finalHeight = await page.evaluate(() => {
         return Math.max(

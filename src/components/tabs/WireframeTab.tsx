@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { LayoutTemplate, Layers, Columns2, Rows3 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LayoutTemplate, Layers, Columns2, Rows3, X } from "lucide-react";
 import type { AnalysisResult, WireframeBlock } from "@/lib/ai/schema";
 
 interface WireframeTabProps {
@@ -13,176 +13,245 @@ interface WireframeTabProps {
   isAiLoading?: boolean;
 }
 
-const HEIGHT_CLASSES: Record<"sm" | "md" | "lg", string> = {
-  sm: "min-h-[84px]",
-  md: "min-h-[138px]",
-  lg: "min-h-[208px]",
+const HEIGHT_BADGE: Record<
+  "sm" | "md" | "lg",
+  { label: string; className: string }
+> = {
+  sm: {
+    label: "Compacto SM",
+    className: "border-zinc-700/80 bg-zinc-900 text-zinc-300",
+  },
+  md: {
+    label: "Médio MD",
+    className: "border-sky-500/25 bg-sky-500/10 text-sky-300",
+  },
+  lg: {
+    label: "Destaque LG",
+    className: "border-indigo-500/30 bg-indigo-500/15 text-indigo-300",
+  },
 };
 
-const HEIGHT_LABELS: Record<"sm" | "md" | "lg", string> = {
-  sm: "Compacto (SM)",
-  md: "Médio (MD)",
-  lg: "Destaque (LG)",
+const HEIGHT_WEIGHT: Record<"sm" | "md" | "lg", number> = {
+  sm: 1,
+  md: 2.2,
+  lg: 3.4,
 };
 
-const PAGE_TYPE_LABELS: Record<AnalysisResult["metadata"]["page_type"], string> = {
-  homepage: "Homepage",
-  landing_page: "Landing Page",
-  product_page: "Página de Produto",
-  other: "Outro",
-};
+interface BlockBand {
+  topPct: number;
+  heightPct: number;
+}
 
-function BlockSkeleton({ block }: { block: WireframeBlock }) {
-  const text = `${block.id} ${block.label}`.toLowerCase();
+function computeBlockBands(blocks: WireframeBlock[]): BlockBand[] {
+  if (blocks.length === 0) return [];
+  const weights = blocks.map((b) => HEIGHT_WEIGHT[b.relative_height] ?? 2);
+  const totalWeight = weights.reduce((acc, w) => acc + w, 0) || 1;
 
-  // Navbar / Header / Menu
-  if (
-    text.includes("nav") ||
-    text.includes("header") ||
-    text.includes("cabeçalho") ||
-    text.includes("cabecalho") ||
-    text.includes("menu") ||
-    text.includes("barra")
-  ) {
-    return (
-      <div className="my-3 flex items-center justify-between gap-4 rounded-lg border border-zinc-700/60 bg-zinc-900/50 px-3 py-2.5 opacity-75">
-        <div className="flex items-center gap-2">
-          <div className="h-4 w-4 rounded bg-zinc-500/70" />
-          <div className="h-2.5 w-16 rounded bg-zinc-500/70" />
-        </div>
-        <div className="hidden sm:flex items-center gap-3">
-          <div className="h-2 w-10 rounded bg-zinc-600/80" />
-          <div className="h-2 w-12 rounded bg-zinc-600/80" />
-          <div className="h-2 w-10 rounded bg-zinc-600/80" />
-          <div className="h-2 w-12 rounded bg-zinc-600/80" />
-        </div>
-        <div className="h-5 w-16 rounded-md bg-indigo-500/40 border border-indigo-400/30" />
-      </div>
-    );
+  let cursorPct = 0;
+  return weights.map((w, idx) => {
+    const heightPct =
+      idx === weights.length - 1
+        ? Math.max(0, 100 - cursorPct)
+        : (w / totalWeight) * 100;
+    const band = { topPct: cursorPct, heightPct };
+    cursorPct += heightPct;
+    return band;
+  });
+}
+
+function shortenFlowLabel(block: WireframeBlock): string {
+  const raw = block.label.trim();
+  const lower = `${block.id} ${raw}`.toLowerCase();
+
+  if (lower.includes("header") && lower.includes("hero")) return "Header & Hero";
+  if (lower.includes("nav") || lower.includes("header") || lower.includes("cabeçalho")) return "Header";
+  if (lower.includes("hero")) return "Hero";
+  if (lower.includes("logo") || lower.includes("prova social")) return "Logos";
+  if (lower.includes("soluç") || lower.includes("soluc")) return "Soluções";
+  if (lower.includes("plataforma") || lower.includes("painel") || lower.includes("dashboard")) return "Plataforma";
+  if (lower.includes("métric") || lower.includes("metric") || lower.includes("escala")) return "Métricas";
+  if (lower.includes("case") || lower.includes("histór") || lower.includes("depoiment")) return "Cases";
+  if (lower.includes("preç") || lower.includes("plan")) return "Preços";
+  if (lower.includes("footer") || lower.includes("rodap")) return "Footer";
+  if (lower.includes("cta")) return "CTA";
+
+  const words = raw.split(/\s+/).filter(Boolean);
+  return words.slice(0, 2).join(" ");
+}
+
+function buildFlowSummary(blocks: WireframeBlock[]): string {
+  if (blocks.length === 0) return "";
+  return blocks.map(shortenFlowLabel).join(" → ");
+}
+
+function inferBlockChips(block: WireframeBlock): string[] {
+  const idLabelLower = `${block.id} ${block.label}`.toLowerCase();
+  const text = `${idLabelLower} ${block.purpose}`.toLowerCase();
+  const chips: string[] = [];
+
+  const add = (chip: string) => {
+    if (!chips.includes(chip) && chips.length < 4) {
+      chips.push(chip);
+    }
+  };
+
+  // Conjunto fechado para blocos exclusivos de Header / Navegação (evita falsos positivos como Grid/Cards)
+  const isHeaderOrNavOnly =
+    (idLabelLower.includes("header") ||
+      idLabelLower.includes("nav") ||
+      idLabelLower.includes("cabeçalho") ||
+      idLabelLower.includes("cabecalho") ||
+      idLabelLower.includes("menu")) &&
+    !idLabelLower.includes("hero");
+
+  if (isHeaderOrNavOnly) {
+    add("Menu");
+    if (text.includes("busca") || text.includes("search") || text.includes("pesquis")) {
+      add("Busca");
+    }
+    if (
+      text.includes("cta") ||
+      text.includes("login") ||
+      text.includes("entrar") ||
+      text.includes("vendas") ||
+      text.includes("convers") ||
+      text.includes("botã")
+    ) {
+      add("CTA");
+    }
+    add("Links");
+    return chips;
   }
 
-  // Hero / Produto principal (2 colunas)
-  if (
-    text.includes("hero") ||
-    text.includes("proposta") ||
-    text.includes("destaque") ||
-    text.includes("produto") ||
-    text.includes("galeria")
-  ) {
-    return (
-      <div className="my-3 grid grid-cols-1 sm:grid-cols-12 gap-4 rounded-lg border border-zinc-700/60 bg-zinc-900/50 p-3.5 opacity-80">
-        <div className="sm:col-span-7 flex flex-col justify-center space-y-2.5">
-          <div className="h-2 w-24 rounded-full bg-indigo-500/35" />
-          <div className="h-3.5 w-5/6 rounded bg-zinc-500/80" />
-          <div className="h-3.5 w-3/5 rounded bg-zinc-500/70" />
-          <div className="h-2 w-4/5 rounded bg-zinc-600/70" />
-          <div className="flex items-center gap-2 pt-1">
-            <div className="h-6 w-24 rounded-md bg-indigo-500/45 border border-indigo-400/30" />
-            <div className="h-6 w-20 rounded-md border border-zinc-600 bg-zinc-800/80" />
-          </div>
-        </div>
-        <div className="sm:col-span-5 flex flex-col justify-between rounded-lg border border-zinc-700/70 bg-zinc-800/60 p-3 min-h-[88px]">
-          <div className="flex items-center justify-between">
-            <div className="h-2 w-12 rounded bg-zinc-500/70" />
-            <div className="h-2 w-8 rounded bg-emerald-500/40" />
-          </div>
-          <div className="grid grid-cols-3 gap-1.5 my-2">
-            <div className="h-8 rounded bg-zinc-700/70" />
-            <div className="h-8 rounded bg-zinc-700/70" />
-            <div className="h-8 rounded bg-zinc-700/70" />
-          </div>
-          <div className="h-2 w-full rounded bg-zinc-700/80" />
-        </div>
-      </div>
-    );
+  if (text.includes("nav") || text.includes("menu") || text.includes("header") || text.includes("cabeçalho")) {
+    add("Menu");
+  }
+  if (text.includes("hero") || text.includes("proposta de valor")) {
+    add("Hero");
+  }
+  if (text.includes("cta") || text.includes("convers") || text.includes("botã") || text.includes("login") || text.includes("vendas")) {
+    add("CTA");
+  }
+  if (text.includes("logo") || text.includes("parceiro") || text.includes("cliente") || text.includes("marca")) {
+    add("Logos");
+  }
+  if (text.includes("grade") || text.includes("grid") || text.includes("modular") || text.includes("soluç") || text.includes("recurso")) {
+    add("Grid");
+  }
+  if (text.includes("card") || text.includes("produto") || text.includes("módulo") || text.includes("recurso")) {
+    add("Cards");
+  }
+  if (text.includes("painel") || text.includes("dashboard") || text.includes("api") || text.includes("interativ") || text.includes("mockup")) {
+    add("UI Preview");
+  }
+  if (text.includes("métric") || text.includes("metric") || text.includes("escala") || text.includes("dado") || text.includes("quantitativ")) {
+    add("Métricas");
+  }
+  if (text.includes("case") || text.includes("histór") || text.includes("depoiment") || text.includes("sucesso")) {
+    add("Cases");
+  }
+  if (text.includes("preç") || text.includes("plan")) {
+    add("Preços");
+  }
+  if (text.includes("footer") || text.includes("rodap") || text.includes("links")) {
+    add("Links");
   }
 
-  // Grade / Soluções / Recursos / Cards / Preços / Benefícios
-  if (
-    text.includes("grade") ||
-    text.includes("grid") ||
-    text.includes("soluç") ||
-    text.includes("soluc") ||
-    text.includes("recurso") ||
-    text.includes("feature") ||
-    text.includes("benef") ||
-    text.includes("preço") ||
-    text.includes("preco") ||
-    text.includes("plano") ||
-    text.includes("card")
-  ) {
-    return (
-      <div className="my-3 grid grid-cols-3 gap-2.5 opacity-80">
-        {[0, 1, 2].map((i) => (
-          <div
-            key={i}
-            className="rounded-lg border border-zinc-700/60 bg-zinc-900/50 p-2.5 space-y-2"
-          >
-            <div className="h-5 w-5 rounded-md bg-zinc-600/70" />
-            <div className="h-2.5 w-3/4 rounded bg-zinc-500/75" />
-            <div className="h-2 w-full rounded bg-zinc-700/80" />
-            <div className="h-2 w-2/3 rounded bg-zinc-700/80" />
-          </div>
-        ))}
-      </div>
-    );
+  if (chips.length === 0) {
+    add("Conteúdo");
+    if (block.relative_height === "lg") add("Destaque");
+    if (block.relative_height === "sm") add("Faixa Compacta");
   }
 
-  // Prova social / Logos
-  if (
-    text.includes("logo") ||
-    text.includes("social") ||
-    text.includes("cliente") ||
-    text.includes("parceiro") ||
-    text.includes("marca")
-  ) {
-    return (
-      <div className="my-3 flex items-center justify-around gap-3 rounded-lg border border-zinc-700/60 bg-zinc-900/40 px-4 py-3 opacity-70">
-        {[0, 1, 2, 3, 4].map((i) => (
-          <div key={i} className="h-3 w-14 rounded bg-zinc-600/80" />
-        ))}
-      </div>
-    );
-  }
-
-  // Rodapé / Footer / CTA Final
-  if (
-    text.includes("footer") ||
-    text.includes("rodap") ||
-    text.includes("cta") ||
-    text.includes("chamada") ||
-    text.includes("final")
-  ) {
-    return (
-      <div className="my-3 flex flex-col items-center justify-center gap-2.5 rounded-lg border border-zinc-700/60 bg-zinc-900/50 px-4 py-4 opacity-80">
-        <div className="h-2.5 w-44 rounded bg-zinc-500/80" />
-        <div className="h-2 w-60 max-w-full rounded bg-zinc-600/70" />
-        <div className="h-6 w-28 rounded-md bg-indigo-500/40 border border-indigo-400/30 mt-0.5" />
-      </div>
-    );
-  }
-
-  // Fallback estrutural limpo
-  return (
-    <div className="my-3 space-y-2 rounded-lg border border-zinc-700/50 bg-zinc-900/40 p-3 opacity-65">
-      <div className="h-2.5 w-1/3 rounded bg-zinc-500/80" />
-      <div className="h-2 w-3/4 rounded bg-zinc-600/70" />
-      {block.relative_height !== "sm" && (
-        <div className="h-2 w-1/2 rounded bg-zinc-700/80" />
-      )}
-    </div>
-  );
+  return chips;
 }
 
 export function WireframeTab({
   blocks,
-  metadata,
   screenshotBase64,
   fullPageScreenshotBase64,
   screenshotMimeType = "image/jpeg",
   isAiLoading,
 }: WireframeTabProps) {
   const [viewMode, setViewMode] = useState<"split" | "wireframe">("split");
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const [lockedIndex, setLockedIndex] = useState<number | null>(null);
+
+  const screenshotScrollRef = useRef<HTMLDivElement>(null);
+  const cardRefs = useRef<Array<HTMLLIElement | null>>([]);
+
+  const activeBlockIndex = hoveredIndex ?? lockedIndex;
+
+  useEffect(() => {
+    if (lockedIndex === null) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setLockedIndex(null);
+        setHoveredIndex(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [lockedIndex]);
+
+  const handleViewModeChange = (nextMode: "split" | "wireframe") => {
+    setLockedIndex(null);
+    setHoveredIndex(null);
+    setViewMode(nextMode);
+  };
+
+  const handleClearSelection = () => {
+    setLockedIndex(null);
+    setHoveredIndex(null);
+  };
+
+  const bands = useMemo(() => computeBlockBands(blocks ?? []), [blocks]);
+
+  const scrollScreenshotToBand = useCallback(
+    (index: number) => {
+      const container = screenshotScrollRef.current;
+      const band = bands[index];
+      if (!container || !band) return;
+
+      const totalHeight = container.scrollHeight;
+      const viewportHeight = container.clientHeight;
+      if (totalHeight <= viewportHeight) return;
+
+      const bandCenterY = ((band.topPct + band.heightPct / 2) / 100) * totalHeight;
+      const targetTop = Math.max(
+        0,
+        Math.min(totalHeight - viewportHeight, bandCenterY - viewportHeight / 2)
+      );
+
+      container.scrollTo({
+        top: targetTop,
+        behavior: "smooth",
+      });
+    },
+    [bands]
+  );
+
+  const handleCardEnter = (index: number) => {
+    setHoveredIndex(index);
+    scrollScreenshotToBand(index);
+  };
+
+  const handleCardLeave = () => {
+    setHoveredIndex(null);
+  };
+
+  const handleCardClick = (index: number) => {
+    setLockedIndex((prev) => (prev === index ? null : index));
+    scrollScreenshotToBand(index);
+  };
+
+  const handlePinClick = (index: number) => {
+    setLockedIndex((prev) => (prev === index ? null : index));
+    cardRefs.current[index]?.scrollIntoView({
+      behavior: "smooth",
+      block: "nearest",
+    });
+  };
 
   if (!blocks) {
     return (
@@ -195,169 +264,261 @@ export function WireframeTab({
         </div>
         <div className="space-y-3">
           <div className="h-16 animate-pulse rounded-xl bg-zinc-800/60" />
-          <div className="h-40 animate-pulse rounded-xl bg-zinc-800/60" />
-          <div className="h-28 animate-pulse rounded-xl bg-zinc-800/60" />
+          <div className="h-32 animate-pulse rounded-xl bg-zinc-800/60" />
+          <div className="h-24 animate-pulse rounded-xl bg-zinc-800/60" />
         </div>
       </div>
     );
   }
 
+  const flowSummary = buildFlowSummary(blocks);
+  const isSplit = viewMode === "split" && Boolean(screenshotBase64);
+
   return (
-    <div className="space-y-6 animate-tab-enter">
-      {metadata && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
-            <div className="text-[11px] uppercase tracking-wider text-zinc-500">
-              Nicho Detectado
+    <div className="animate-tab-enter">
+      {/* Sem overflow-hidden no container pai para preservar position: sticky na coluna esquerda */}
+      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50">
+        {/* Cabeçalho compacto com resumo do fluxo + toggle de visualização */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-t-2xl border-b border-zinc-800 bg-zinc-900/90 px-4 py-3.5 sm:px-5">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex items-center gap-2">
+              <Layers className="h-4 w-4 shrink-0 text-indigo-400" />
+              <span className="text-xs font-semibold text-zinc-100">
+                {blocks.length} {blocks.length === 1 ? "seção mapeada" : "seções mapeadas"}
+              </span>
+              <span className="hidden sm:inline font-mono text-[11px] text-zinc-500">
+                · 1440px Desktop
+              </span>
             </div>
-            <div className="mt-1 text-sm font-semibold text-zinc-100">
-              {metadata.detected_niche}
-            </div>
-          </div>
-          <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
-            <div className="text-[11px] uppercase tracking-wider text-zinc-500">
-              Tipo de Página
-            </div>
-            <div className="mt-1 text-sm font-semibold text-zinc-100">
-              {PAGE_TYPE_LABELS[metadata.page_type]}
-            </div>
-          </div>
-          <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
-            <div className="text-[11px] uppercase tracking-wider text-zinc-500">
-              Tom de Design
-            </div>
-            <div className="mt-1 text-sm font-semibold text-zinc-100">
-              {metadata.design_tone}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Moldura de browser simulando o esqueleto da página (com visão Lado a Lado opcional) */}
-      <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/50">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900 px-4 py-3">
-          <div className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-full bg-zinc-700" />
-            <span className="h-2.5 w-2.5 rounded-full bg-zinc-700" />
-            <span className="h-2.5 w-2.5 rounded-full bg-zinc-700" />
-            <span className="ml-2 flex items-center gap-1.5 text-xs font-medium text-zinc-400">
-              <Layers className="h-3.5 w-3.5" />
-              Esqueleto Estrutural ({blocks.length} blocos)
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {screenshotBase64 && (
-              <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => setViewMode("split")}
-                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
-                    viewMode === "split"
-                      ? "bg-indigo-500 text-white"
-                      : "text-zinc-400 hover:text-zinc-200"
-                  }`}
-                >
-                  <Columns2 className="h-3 w-3" />
-                  Lado a Lado
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode("wireframe")}
-                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
-                    viewMode === "wireframe"
-                      ? "bg-indigo-500 text-white"
-                      : "text-zinc-400 hover:text-zinc-200"
-                  }`}
-                >
-                  <Rows3 className="h-3 w-3" />
-                  Apenas Wireframe
-                </button>
-              </div>
+            {flowSummary && (
+              <p className="truncate text-[11px] text-zinc-400">
+                <span className="font-medium text-zinc-500">Fluxo:</span>{" "}
+                {flowSummary}
+              </p>
             )}
-            <span className="font-mono text-[11px] text-zinc-500 hidden sm:inline">
-              1440px Desktop
-            </span>
           </div>
+
+          {screenshotBase64 && (
+            <div className="inline-flex shrink-0 rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => handleViewModeChange("split")}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
+                  viewMode === "split"
+                    ? "bg-indigo-500 text-white"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                <Columns2 className="h-3 w-3" />
+                Lado a Lado
+              </button>
+              <button
+                type="button"
+                onClick={() => handleViewModeChange("wireframe")}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
+                  viewMode === "wireframe"
+                    ? "bg-indigo-500 text-white"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                <Rows3 className="h-3 w-3" />
+                Apenas Wireframe
+              </button>
+            </div>
+          )}
         </div>
 
         <div
           className={
-            viewMode === "split" && screenshotBase64
-              ? "grid grid-cols-1 lg:grid-cols-12 gap-5 p-5 sm:p-6 items-start"
-              : "mx-auto max-w-4xl space-y-3 p-5 sm:p-6"
+            isSplit
+              ? "grid grid-cols-1 lg:grid-cols-12 gap-6 p-5 sm:p-6 items-start"
+              : "mx-auto max-w-4xl p-5 sm:p-6"
           }
         >
-          {/* Coluna Esquerda: Site Atual */}
-          {viewMode === "split" && screenshotBase64 && (
-            <div className="lg:col-span-5 space-y-2 lg:sticky lg:top-20">
-              <div className="flex items-center justify-between text-[11px] text-zinc-400 px-1">
+          {/* Coluna Esquerda Sticky: Versão Atual + Pins Interativos */}
+          {isSplit && screenshotBase64 && (
+            <div className="lg:col-span-5 lg:sticky lg:top-20 lg:self-start space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400 px-1">
                 <span className="font-semibold text-zinc-200">Versão Atual</span>
-                <span className="font-mono text-zinc-500">
-                  {fullPageScreenshotBase64 ? "Página Completa (role)" : "Above the Fold"}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-zinc-500">
+                    {activeBlockIndex !== null
+                      ? `Seção ${String(activeBlockIndex + 1).padStart(2, "0")} selecionada`
+                      : fullPageScreenshotBase64
+                        ? "Página Completa (passe nos cards)"
+                        : "Above the Fold"}
+                  </span>
+                  {lockedIndex !== null && (
+                    <button
+                      type="button"
+                      onClick={handleClearSelection}
+                      title="Limpar seleção (Esc)"
+                      className="inline-flex items-center gap-0.5 rounded-md border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[10px] font-medium text-zinc-300 transition hover:bg-zinc-800 hover:text-white cursor-pointer"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                      Limpar
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="max-h-[680px] overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-950 shadow-lg shadow-black/40">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={
-                    fullPageScreenshotBase64
-                      ? `data:image/jpeg;base64,${fullPageScreenshotBase64}`
-                      : `data:${screenshotMimeType};base64,${screenshotBase64}`
-                  }
-                  alt="Versão atual da página para comparação com o wireframe"
-                  className="w-full h-auto block object-cover object-top"
-                />
+
+              <div
+                ref={screenshotScrollRef}
+                className="max-h-[calc(100vh-8rem)] overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-950 shadow-lg shadow-black/40"
+              >
+                <div className="relative w-full">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={
+                      fullPageScreenshotBase64
+                        ? `data:image/jpeg;base64,${fullPageScreenshotBase64}`
+                        : `data:${screenshotMimeType};base64,${screenshotBase64}`
+                    }
+                    alt="Versão atual da página para comparação com o wireframe"
+                    className="w-full h-auto block object-cover object-top"
+                  />
+
+                  {/* Faixas proporcionais (SM/MD/LG) e pins numerados discretos */}
+                  <div className="pointer-events-none absolute inset-0">
+                    {bands.map((band, index) => {
+                      const isActive = activeBlockIndex === index;
+                      const isDimmed =
+                        activeBlockIndex !== null && activeBlockIndex !== index;
+
+                      return (
+                        <div
+                          key={`band-${blocks[index]?.id ?? index}-${index}`}
+                          style={{
+                            top: `${band.topPct}%`,
+                            height: `${band.heightPct}%`,
+                          }}
+                          className={`absolute inset-x-0 transition-all duration-200 ${
+                            isActive
+                              ? "border-y border-indigo-400/80 bg-indigo-500/10 ring-1 ring-inset ring-indigo-400/45"
+                              : isDimmed
+                                ? "bg-zinc-950/35"
+                                : "bg-transparent"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onMouseEnter={() => setHoveredIndex(index)}
+                            onMouseLeave={() => setHoveredIndex(null)}
+                            onClick={() => handlePinClick(index)}
+                            aria-label={`Ir para seção ${String(index + 1).padStart(2, "0")}: ${blocks[index]?.label ?? ""}`}
+                            title={`${String(index + 1).padStart(2, "0")} · ${blocks[index]?.label ?? ""}`}
+                            className={`pointer-events-auto absolute left-2 top-2 flex h-5 w-5 items-center justify-center rounded-full font-mono text-[10px] font-bold shadow-md transition-all cursor-pointer ${
+                              isActive
+                                ? "scale-110 bg-indigo-500 text-white ring-2 ring-white/90"
+                                : "border border-indigo-300/60 bg-indigo-600/85 text-white/95 hover:scale-110 hover:bg-indigo-500"
+                            }`}
+                          >
+                            {String(index + 1).padStart(2, "0")}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             </div>
           )}
 
-          {/* Coluna Direita (ou Full): Blocos do Wireframe */}
-          <div
-            className={
-              viewMode === "split" && screenshotBase64
-                ? "lg:col-span-7 space-y-3"
-                : "space-y-3"
-            }
-          >
-            {viewMode === "split" && screenshotBase64 && (
+          {/* Coluna Direita (ou Full): Timeline Sequencial de Blocos */}
+          <div className={isSplit ? "lg:col-span-7 space-y-3" : "space-y-3"}>
+            {isSplit && (
               <div className="flex items-center justify-between text-[11px] text-zinc-400 px-1">
-                <span className="font-semibold text-zinc-200">Arquitetura em Wireframe</span>
-                <span className="font-mono text-zinc-500">{blocks.length} seções</span>
+                <span className="font-semibold text-zinc-200">Arquitetura da Página</span>
+                <span className="font-mono text-zinc-500">
+                  {lockedIndex !== null
+                    ? "Clique no card novamente para soltar"
+                    : "Passe ou clique para sincronizar"}
+                </span>
               </div>
             )}
 
-            {blocks.map((block, index) => (
-              <div
-                key={`${block.id}-${index}`}
-                className={`relative flex flex-col justify-between rounded-xl border border-dashed border-zinc-600/80 bg-zinc-800/45 p-4 sm:p-5 transition hover:border-zinc-500 hover:bg-zinc-800/65 ${HEIGHT_CLASSES[block.relative_height]}`}
-              >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <span className="flex h-6 w-6 items-center justify-center rounded-md bg-zinc-700/80 font-mono text-xs font-semibold text-zinc-200">
-                      {String(index + 1).padStart(2, "0")}
-                    </span>
-                    <h4 className="text-sm sm:text-base font-semibold text-zinc-100">
-                      {block.label}
-                    </h4>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="rounded-md bg-zinc-900/80 px-2 py-0.5 font-mono text-[11px] text-zinc-400">
-                      #{block.id}
-                    </span>
-                    <span className="rounded-md border border-zinc-700 bg-zinc-900/60 px-2 py-0.5 text-[11px] font-medium text-zinc-300">
-                      {HEIGHT_LABELS[block.relative_height]}
-                    </span>
-                  </div>
-                </div>
+            <ol className="relative space-y-3.5">
+              {blocks.map((block, index) => {
+                const isLast = index === blocks.length - 1;
+                const badge = HEIGHT_BADGE[block.relative_height];
+                const chips = inferBlockChips(block);
+                const isActive = activeBlockIndex === index;
 
-                <BlockSkeleton block={block} />
+                return (
+                  <li
+                    key={`${block.id}-${index}`}
+                    ref={(el) => {
+                      cardRefs.current[index] = el;
+                    }}
+                    className="relative flex gap-3.5"
+                  >
+                    {/* Linha vertical conectora e nó numerado */}
+                    <div className="relative flex flex-col items-center pt-1">
+                      <span
+                        className={`relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border font-mono text-xs font-semibold shadow-sm transition-colors ${
+                          isActive
+                            ? "border-indigo-400 bg-indigo-500 text-white"
+                            : "border-indigo-500/35 bg-indigo-500/15 text-indigo-300"
+                        }`}
+                      >
+                        {String(index + 1).padStart(2, "0")}
+                      </span>
+                      {!isLast && (
+                        <span
+                          aria-hidden="true"
+                          className="mt-1.5 w-px flex-1 bg-gradient-to-b from-indigo-500/35 via-zinc-700/80 to-zinc-800/40"
+                        />
+                      )}
+                    </div>
 
-                <p className="text-xs sm:text-sm leading-relaxed text-zinc-300">
-                  {block.purpose}
-                </p>
-              </div>
-            ))}
+                    {/* Card Arquitetural Interativo */}
+                    <div
+                      onMouseEnter={() => handleCardEnter(index)}
+                      onMouseLeave={handleCardLeave}
+                      onClick={() => handleCardClick(index)}
+                      className={`flex-1 rounded-xl border p-4 transition-all duration-150 space-y-2.5 cursor-pointer ${
+                        isActive
+                          ? "border-indigo-500/75 bg-indigo-950/25 ring-1 ring-indigo-500/30 shadow-md shadow-indigo-950/30"
+                          : "border-zinc-800 bg-zinc-900/75 hover:border-indigo-500/40 hover:bg-zinc-900"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <h4 className="text-sm sm:text-[15px] font-semibold text-zinc-100 leading-snug">
+                          {block.label}
+                        </h4>
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <span className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-[11px] text-zinc-400">
+                            #{block.id}
+                          </span>
+                          <span
+                            className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${badge.className}`}
+                          >
+                            {badge.label}
+                          </span>
+                        </div>
+                      </div>
+
+                      <p className="text-xs sm:text-sm leading-relaxed text-zinc-300">
+                        {block.purpose}
+                      </p>
+
+                      {chips.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {chips.map((chip) => (
+                            <span
+                              key={chip}
+                              className="rounded-md border border-zinc-800/90 bg-zinc-950/80 px-2 py-0.5 text-[10px] font-medium text-zinc-400"
+                            >
+                              {chip}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
           </div>
         </div>
       </div>

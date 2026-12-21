@@ -41,13 +41,22 @@ function markModelCooldown(modelName: string): void {
   modelCooldownUntil.set(modelName, Date.now() + MODEL_COOLDOWN_MS);
 }
 
-function getModelTimingConfig(modelName: string): {
+function getModelTimingConfig(
+  modelName: string,
+  label?: string
+): {
   timeoutMs: number;
   retryDelayMs: number;
   maxAttempts: number;
 } {
   if (modelName.toLowerCase().includes("flash-lite")) {
-    return { timeoutMs: 20_000, retryDelayMs: 1_000, maxAttempts: 2 };
+    const timeoutMs =
+      label === "redesign_html"
+        ? 35_000
+        : label === "structural"
+          ? 28_000
+          : 20_000;
+    return { timeoutMs, retryDelayMs: 1_000, maxAttempts: 2 };
   }
   return { timeoutMs: 75_000, retryDelayMs: 1_500, maxAttempts: 2 };
 }
@@ -229,7 +238,12 @@ async function runGeminiChain({
   maxOutputTokens,
   timeoutMs,
   onFallback,
-}: RunGeminiChainOptions): Promise<{ text: string; modelUsed: string; durationMs: number }> {
+}: RunGeminiChainOptions): Promise<{
+  text: string;
+  modelUsed: string;
+  durationMs: number;
+  finishReason: string | null;
+}> {
   const startedAt = Date.now();
   const ai = getGeminiClient();
   const modelChain = getGeminiModelChain();
@@ -288,7 +302,7 @@ async function runGeminiChain({
   for (let modelIdx = 0; modelIdx < modelChain.length; modelIdx += 1) {
     const modelName = modelChain[modelIdx];
     const hasNextModel = modelIdx < modelChain.length - 1;
-    const timing = getModelTimingConfig(modelName);
+    const timing = getModelTimingConfig(modelName, label);
     const effectiveTimeoutMs = timeoutMs ?? timing.timeoutMs;
     // No último modelo da cadeia, concedemos 1 tentativa extra com backoff+jitter para absorver picos 503
     const maxAttempts = !hasNextModel ? timing.maxAttempts + 1 : timing.maxAttempts;
@@ -397,7 +411,16 @@ async function runGeminiChain({
     throw new Error("O modelo Gemini retornou uma resposta vazia.");
   }
 
-  return { text, modelUsed: usedModel, durationMs: Date.now() - startedAt };
+  const finishReason = response.candidates?.[0]?.finishReason
+    ? String(response.candidates[0].finishReason)
+    : null;
+
+  return {
+    text,
+    modelUsed: usedModel,
+    durationMs: Date.now() - startedAt,
+    finishReason,
+  };
 }
 
 /**
@@ -538,16 +561,25 @@ export async function generateRedesignHtmlWithGemini(
     { text: userPrompt },
   ];
 
-  const { text, modelUsed, durationMs } = await runGeminiChain({
+  const { text, modelUsed, durationMs, finishReason } = await runGeminiChain({
     label: "redesign_html",
     parts,
     systemInstruction: REDESIGN_HTML_SYSTEM_PROMPT,
     responseMimeType: "text/plain",
-    maxOutputTokens: 5120,
+    maxOutputTokens: 6144,
     onFallback: input.onFallback,
   });
 
   const htmlTailwind = stripHtmlCodeFences(text);
+  const hasFooter = /<footer[\s>]/i.test(htmlTailwind);
+  console.log("[Gemini:redesign_html]", {
+    model: modelUsed,
+    durationSec: Number((durationMs / 1000).toFixed(1)),
+    htmlLength: htmlTailwind.length,
+    hasFooter,
+    finishReason,
+  });
+
   if (!htmlTailwind || !htmlTailwind.includes("<")) {
     console.error("[Gemini:redesign_html] HTML inválido ou vazio", {
       model: modelUsed,

@@ -1,7 +1,15 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Check, Code2, Copy, Sparkles, Wand2 } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  Code2,
+  Copy,
+  RefreshCw,
+  Sparkles,
+  Wand2,
+} from "lucide-react";
 import type { AnalysisResult } from "@/lib/ai/schema";
 import { BeforeAfterSlider } from "@/components/BeforeAfterSlider";
 import { formatCodeSnippet } from "@/utils/formatCode";
@@ -14,6 +22,8 @@ interface RedesignTabProps {
   surfaceColor?: string;
   redesignHero?: AnalysisResult["redesign_hero"];
   isAiLoading?: boolean;
+  partialError?: string | null;
+  onRetryRedesign?: () => void;
 }
 
 export function RedesignTab({
@@ -24,6 +34,8 @@ export function RedesignTab({
   surfaceColor,
   redesignHero,
   isAiLoading,
+  partialError,
+  onRetryRedesign,
 }: RedesignTabProps) {
   const [copied, setCopied] = useState(false);
   const isFullMode = Boolean(fullPageScreenshotBase64);
@@ -48,6 +60,36 @@ export function RedesignTab({
   };
 
   if (!redesignHero || !redesignHero.html_tailwind || !screenshotBase64) {
+    if (!isAiLoading && partialError && onRetryRedesign) {
+      return (
+        <div className="rounded-2xl border border-amber-500/30 bg-amber-950/20 p-6 sm:p-8 space-y-4 animate-tab-enter">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400 mt-0.5" />
+            <div className="space-y-1.5">
+              <h3 className="text-sm font-semibold text-amber-100">
+                Redesign HTML temporariamente indisponível
+              </h3>
+              <p className="text-xs sm:text-sm leading-relaxed text-amber-200/85">
+                {partialError}
+              </p>
+              <p className="text-xs text-zinc-400">
+                A captura de tela e a análise estrutural (DNA Visual, Wireframe e Auditoria UX) já estão em cache — tentar novamente gera apenas o HTML do Redesign.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onRetryRedesign}
+            className="inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-indigo-500/25 transition hover:bg-indigo-400 cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Tentar gerar apenas o Redesign
+          </button>
+        </div>
+      );
+    }
+
     return (
       <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-4 animate-tab-enter">
         <div className="flex items-center gap-2 text-sm text-zinc-400">

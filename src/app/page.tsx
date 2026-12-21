@@ -12,6 +12,7 @@ import {
   Loader2,
   ImagePlus,
   History,
+  Download,
 } from "lucide-react";
 import type { AnalysisResult } from "@/lib/ai/schema";
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
@@ -55,6 +56,98 @@ const TABS: { id: TabId; label: string; icon: typeof Palette }[] = [
   { id: "wireframe", label: "Wireframe", icon: LayoutTemplate },
   { id: "ux_audit", label: "Auditoria UX", icon: Activity },
 ];
+
+function buildSingleAnalysisMarkdown(
+  screenshotData: ScreenshotPayload,
+  aiResult: AnalysisResult,
+  deterministic: DeterministicAnalysis | null
+): string {
+  const { metadata, visual_dna, wireframe_blocks, ux_audit } = aiResult;
+  const lines: string[] = [
+    `# Relatório Raio-X Web — ${screenshotData.title || screenshotData.finalUrl}`,
+    ``,
+    `- **URL:** ${screenshotData.finalUrl}`,
+    `- **Nicho:** ${metadata.detected_niche}`,
+    `- **Tipo de Página:** ${metadata.page_type}`,
+    `- **Tom de Design:** ${metadata.design_tone}`,
+    ``,
+    `## 1. DNA Visual`,
+    ``,
+    `- **Consistência Visual:** ${Math.round(visual_dna.consistency_score)} / 100`,
+    `- **Resumo:** ${visual_dna.consistency_summary.trim()}`,
+    ``,
+    `### Paleta Semântica`,
+    ``,
+    `| Token | Hex |`,
+    `| --- | --- |`,
+    `| Primary | \`${visual_dna.palette.primary}\` |`,
+    `| Secondary | \`${visual_dna.palette.secondary}\` |`,
+    `| Surface | \`${visual_dna.palette.surface}\` |`,
+    `| Text | \`${visual_dna.palette.text}\` |`,
+    `| Accent | \`${visual_dna.palette.accent}\` |`,
+    ``,
+  ];
+
+  if (deterministic) {
+    if (deterministic.fonts.length > 0) {
+      lines.push(`- **Fontes Detectadas:** ${deterministic.fonts.map((f) => `\`${f}\``).join(", ")}`);
+    }
+    if (deterministic.fontSizes.length > 0) {
+      lines.push(`- **Escala Tipográfica:** ${deterministic.fontSizes.map((s) => `\`${s}\``).join(", ")}`);
+    }
+    if (deterministic.borderRadii.length > 0) {
+      lines.push(`- **Border Radius:** ${deterministic.borderRadii.map((r) => `\`${r}\``).join(", ")}`);
+    }
+    lines.push(``);
+  }
+
+  lines.push(
+    `## 2. Arquitetura da Página (Wireframe)`,
+    ``,
+    `**Fluxo:** ${wireframe_blocks.map((b) => b.label).join(" → ")}`,
+    ``
+  );
+
+  wireframe_blocks.forEach((block, idx) => {
+    lines.push(
+      `### ${String(idx + 1).padStart(2, "0")}. ${block.label} (\`#${block.id}\` · ${block.relative_height.toUpperCase()})`
+    );
+    lines.push(block.purpose.trim());
+    lines.push(``);
+  });
+
+  lines.push(
+    `## 3. Auditoria UX`,
+    ``,
+    `- **Hierarquia Visual:** ${Math.round(ux_audit.scores.hierarchy)} / 100`,
+    `- **Contraste:** ${Math.round(ux_audit.scores.contrast)} / 100`,
+    `- **Clareza:** ${Math.round(ux_audit.scores.clarity)} / 100`,
+    ``,
+    `### Melhorias Rápidas (Quick Wins)`,
+    ``
+  );
+
+  ux_audit.quick_wins.forEach((win) => {
+    lines.push(`- [ ] ${win.trim()}`);
+  });
+
+  if (ux_audit.microcopy_suggestions.length > 0) {
+    lines.push(
+      ``,
+      `### Sugestões de Microcopy`,
+      ``,
+      `| Elemento | Atual | Sugerido | Motivo |`,
+      `| --- | --- | --- | --- |`
+    );
+    ux_audit.microcopy_suggestions.forEach((s) => {
+      lines.push(
+        `| ${s.element} | ${s.current} | ${s.suggested} | ${s.reason} |`
+      );
+    });
+  }
+
+  return lines.join("\n").trim() + "\n";
+}
 
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState<TabId>("redesign");
@@ -606,6 +699,31 @@ export default function HomePage() {
                             {modelUsed}
                           </span>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const md = buildSingleAnalysisMarkdown(
+                              screenshotData,
+                              aiResult,
+                              deterministic
+                            );
+                            const blob = new Blob([md], {
+                              type: "text/markdown;charset=utf-8",
+                            });
+                            const url = URL.createObjectURL(blob);
+                            const link = document.createElement("a");
+                            link.href = url;
+                            link.download = "raio-x-relatorio.md";
+                            document.body.appendChild(link);
+                            link.click();
+                            link.remove();
+                            URL.revokeObjectURL(url);
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-950 px-3 py-1 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 hover:text-white cursor-pointer"
+                        >
+                          <Download className="h-3 w-3" />
+                          Exportar .md
+                        </button>
                       </>
                     ) : (
                       isLoading && (
@@ -756,6 +874,15 @@ export default function HomePage() {
                   surfaceColor={aiResult?.visual_dna.palette.surface}
                   redesignHero={aiResult?.redesign_hero}
                   isAiLoading={isLoading}
+                  partialError={errorMessage}
+                  onRetryRedesign={
+                    screenshotData?.finalUrl?.startsWith("http")
+                      ? () =>
+                          handleAnalyze(screenshotData.finalUrl, {
+                            reuseScrape: true,
+                          })
+                      : undefined
+                  }
                 />
               )}
             </div>
