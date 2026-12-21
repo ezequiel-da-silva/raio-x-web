@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -10,9 +10,15 @@ import {
   LayoutTemplate,
   Type,
   ExternalLink,
+  Sparkles,
+  Loader2,
+  Copy,
+  Check,
+  CheckCircle2,
+  AlertTriangle,
 } from "lucide-react";
 import type { SavedAnalysis } from "@/lib/storage/history";
-import type { AnalysisResult } from "@/lib/ai/schema";
+import type { AnalysisResult, ConsolidatedBlueprint } from "@/lib/ai/schema";
 import { normalizeHex } from "@/utils/color";
 
 interface CompareViewProps {
@@ -49,9 +55,89 @@ function getAvgUx(a: SavedAnalysis): number {
 
 export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) {
   const [swapped, setSwapped] = useState(false);
+  const [blueprint, setBlueprint] = useState<ConsolidatedBlueprint | null>(null);
+  const [blueprintModel, setBlueprintModel] = useState<string | null>(null);
+  const [isGeneratingBlueprint, setIsGeneratingBlueprint] = useState(false);
+  const [blueprintError, setBlueprintError] = useState<string | null>(null);
+  const [copiedMarkdown, setCopiedMarkdown] = useState(false);
+  const blueprintSectionRef = useRef<HTMLDivElement>(null);
 
   const left = swapped ? analysisB : analysisA;
   const right = swapped ? analysisA : analysisB;
+
+  const handleGenerateBlueprint = async () => {
+    setIsGeneratingBlueprint(true);
+    setBlueprintError(null);
+
+    try {
+      const toPayload = (item: SavedAnalysis) => ({
+        url: item.url,
+        title: item.title,
+        result: {
+          metadata: item.result.metadata,
+          visual_dna: item.result.visual_dna,
+          wireframe_blocks: item.result.wireframe_blocks,
+          ux_audit: item.result.ux_audit,
+        },
+        deterministic: item.deterministic
+          ? {
+              fonts: item.deterministic.fonts,
+              borderRadii: item.deterministic.borderRadii,
+            }
+          : undefined,
+      });
+
+      const response = await fetch("/api/blueprint", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          analysisA: toPayload(left),
+          analysisB: toPayload(right),
+        }),
+      });
+
+      const data = (await response.json()) as ConsolidatedBlueprint & {
+        modelUsed?: string;
+        error?: string;
+      };
+
+      if (!response.ok || data.error) {
+        throw new Error(
+          data.error || "Não foi possível gerar o Blueprint Consolidado."
+        );
+      }
+
+      const { modelUsed, ...bp } = data;
+      setBlueprint(bp);
+      setBlueprintModel(modelUsed ?? null);
+
+      setTimeout(() => {
+        blueprintSectionRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      }, 100);
+    } catch (err) {
+      setBlueprintError(
+        err instanceof Error
+          ? err.message
+          : "Erro inesperado ao gerar o Blueprint Consolidado."
+      );
+    } finally {
+      setIsGeneratingBlueprint(false);
+    }
+  };
+
+  const handleCopyMarkdown = async () => {
+    if (!blueprint?.markdown_export) return;
+    try {
+      await navigator.clipboard.writeText(blueprint.markdown_export);
+      setCopiedMarkdown(true);
+      setTimeout(() => setCopiedMarkdown(false), 2000);
+    } catch {
+      // Fallback silencioso
+    }
+  };
 
   const uxMetrics = [
     {
@@ -107,15 +193,60 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setSwapped((prev) => !prev)}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 hover:text-white cursor-pointer"
-        >
-          <ArrowLeftRight className="h-3.5 w-3.5" />
-          Inverter A ↔ B
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSwapped((prev) => !prev)}
+            disabled={isGeneratingBlueprint}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 hover:text-white disabled:opacity-50 cursor-pointer"
+          >
+            <ArrowLeftRight className="h-3.5 w-3.5" />
+            Inverter A ↔ B
+          </button>
+
+          <button
+            type="button"
+            onClick={handleGenerateBlueprint}
+            disabled={isGeneratingBlueprint}
+            className="inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2 text-xs font-semibold text-white shadow-md shadow-indigo-500/25 transition hover:bg-indigo-400 disabled:opacity-70 cursor-pointer"
+          >
+            {isGeneratingBlueprint ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Gerando Blueprint...
+              </>
+            ) : (
+              <>
+                <Sparkles className="h-3.5 w-3.5" />
+                {blueprint
+                  ? "Regerar Blueprint (A + B)"
+                  : "Gerar Blueprint Consolidado (A + B)"}
+              </>
+            )}
+          </button>
+        </div>
       </div>
+
+      {/* Erro amigável na geração do Blueprint */}
+      {blueprintError && (
+        <div className="flex items-start gap-3 rounded-2xl border border-rose-500/35 bg-rose-950/35 p-4 text-sm text-rose-200">
+          <AlertTriangle className="h-5 w-5 shrink-0 text-rose-400 mt-0.5" />
+          <div className="flex-1 space-y-1">
+            <p className="font-semibold text-rose-100">
+              Não foi possível gerar o Blueprint Consolidado
+            </p>
+            <p className="text-xs sm:text-sm text-rose-200/90">{blueprintError}</p>
+          </div>
+          <button
+            type="button"
+            onClick={handleGenerateBlueprint}
+            disabled={isGeneratingBlueprint}
+            className="rounded-lg border border-rose-400/40 bg-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-100 transition hover:bg-rose-500/30 cursor-pointer"
+          >
+            Tentar novamente
+          </button>
+        </div>
+      )}
 
       {/* 1. Resumo & Metadados */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -423,6 +554,222 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
           ))}
         </div>
       </div>
+
+      {/* 5. Painel do Blueprint Consolidado (A + B) */}
+      {(isGeneratingBlueprint || blueprint) && (
+        <div
+          ref={blueprintSectionRef}
+          className="rounded-2xl border border-indigo-500/35 bg-gradient-to-b from-indigo-950/30 via-zinc-900/80 to-zinc-900/80 p-5 sm:p-6 space-y-6 shadow-xl shadow-black/40"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-4">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Sparkles className="h-4 w-4 text-indigo-400" />
+                <h3 className="text-base font-bold text-white">
+                  Blueprint Consolidado (A + B)
+                </h3>
+                {blueprintModel && (
+                  <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[11px] font-medium text-emerald-300">
+                    {blueprintModel}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-zinc-400">
+                Especificação acionável combinando o melhor de {left.title || left.url} (A) e{" "}
+                {right.title || right.url} (B)
+              </p>
+            </div>
+
+            {blueprint && (
+              <button
+                type="button"
+                onClick={handleCopyMarkdown}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/40 bg-indigo-500/20 px-3.5 py-2 text-xs font-semibold text-indigo-100 transition hover:bg-indigo-500/30 cursor-pointer"
+              >
+                {copiedMarkdown ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    Copiado!
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    Copiar Markdown
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+
+          {isGeneratingBlueprint && !blueprint ? (
+            <div className="space-y-4 py-4">
+              <div className="flex items-center gap-2.5 text-sm text-indigo-200">
+                <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+                Consolidando paleta, tipografia, wireframe e diretrizes de UX com Gemini...
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="h-28 animate-pulse rounded-xl bg-zinc-800/60" />
+                <div className="h-28 animate-pulse rounded-xl bg-zinc-800/60" />
+              </div>
+              <div className="h-40 animate-pulse rounded-xl bg-zinc-800/60" />
+            </div>
+          ) : (
+            blueprint && (
+              <div className="space-y-6">
+                {/* Veredito Comparativo */}
+                <div className="rounded-xl border border-indigo-500/25 bg-indigo-950/25 p-4 space-y-1.5">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
+                    Veredito Comparativo (A vs. B)
+                  </div>
+                  <p className="text-sm leading-relaxed text-zinc-100">
+                    {blueprint.summary_verdict}
+                  </p>
+                </div>
+
+                {/* Paleta & Tipografia Recomendadas */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                  <div className="lg:col-span-7 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4 space-y-3">
+                    <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-300">
+                      <Palette className="h-3.5 w-3.5 text-indigo-400" />
+                      Paleta Recomendada
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                      {PALETTE_KEYS.map(({ key, label }) => {
+                        const rawHex = blueprint.recommended_palette[key];
+                        const hex = normalizeHex(rawHex) || rawHex;
+                        return (
+                          <div
+                            key={key}
+                            className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-2 space-y-1.5"
+                          >
+                            <div
+                              className="h-10 w-full rounded-md border border-white/10"
+                              style={{ backgroundColor: hex }}
+                            />
+                            <div className="text-[11px] font-medium text-zinc-200">
+                              {label}
+                            </div>
+                            <div className="font-mono text-[10px] text-zinc-400 uppercase">
+                              {hex}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <p className="text-xs leading-relaxed text-zinc-400">
+                      {blueprint.recommended_palette.rationale}
+                    </p>
+                  </div>
+
+                  <div className="lg:col-span-5 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4 space-y-3">
+                    <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-300">
+                      <Type className="h-3.5 w-3.5 text-indigo-400" />
+                      Tipografia &amp; Border Radius
+                    </div>
+                    <div className="space-y-2 text-xs">
+                      <div className="flex items-center justify-between gap-2 rounded-lg bg-zinc-900/80 px-3 py-2">
+                        <span className="text-zinc-400">Headings</span>
+                        <span className="font-semibold text-zinc-100">
+                          {blueprint.recommended_typography.heading_font}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 rounded-lg bg-zinc-900/80 px-3 py-2">
+                        <span className="text-zinc-400">Body</span>
+                        <span className="font-semibold text-zinc-100">
+                          {blueprint.recommended_typography.body_font}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 rounded-lg bg-zinc-900/80 px-3 py-2">
+                        <span className="text-zinc-400">Mono</span>
+                        <span className="font-mono text-zinc-200">
+                          {blueprint.recommended_typography.mono_font}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {blueprint.recommended_typography.radius_tokens.map((tok, i) => (
+                        <span
+                          key={`${tok}-${i}`}
+                          className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-0.5 font-mono text-[11px] text-zinc-300"
+                        >
+                          {tok}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Wireframe Consolidado */}
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-300">
+                    <LayoutTemplate className="h-3.5 w-3.5 text-indigo-400" />
+                    Arquitetura de Wireframe Consolidada ({blueprint.wireframe_architecture.length} seções)
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {blueprint.wireframe_architecture.map((block, idx) => {
+                      const badgeStyle =
+                        block.inspired_by === "A"
+                          ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-300"
+                          : block.inspired_by === "B"
+                            ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                            : "border-amber-500/40 bg-amber-500/15 text-amber-300";
+                      return (
+                        <div
+                          key={`${block.section_name}-${idx}`}
+                          className="rounded-xl border border-dashed border-zinc-700 bg-zinc-950/60 p-4 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs sm:text-sm font-semibold text-zinc-100">
+                              {String(idx + 1).padStart(2, "0")}. {block.section_name}
+                            </span>
+                            <span
+                              className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${badgeStyle}`}
+                            >
+                              Inspirado em {block.inspired_by}
+                            </span>
+                          </div>
+                          <p className="text-xs leading-relaxed text-zinc-400">
+                            {block.purpose}
+                          </p>
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {block.key_elements.map((el, elIdx) => (
+                              <span
+                                key={`${el}-${elIdx}`}
+                                className="rounded-md bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-300 border border-zinc-800"
+                              >
+                                {el}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Checklist de Execução & Microcopy */}
+                <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-300">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                    Checklist de Execução &amp; Microcopy
+                  </div>
+                  <ul className="space-y-2">
+                    {blueprint.execution_checklist.map((item, idx) => (
+                      <li
+                        key={idx}
+                        className="flex items-start gap-2.5 text-xs sm:text-sm text-zinc-200 leading-relaxed"
+                      >
+                        <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            )
+          )}
+        </div>
+      )}
     </div>
   );
 }

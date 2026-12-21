@@ -1,6 +1,6 @@
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
 import type { DomNodeSummary } from "@/lib/scraper/browser";
-import type { StructuralAnalysisResult } from "@/lib/ai/schema";
+import type { AnalysisResult, StructuralAnalysisResult } from "@/lib/ai/schema";
 
 export const SYSTEM_PROMPT = `Você é um Especialista Sênior em UI/UX, Design Systems e Engenharia Front-end.
 Sua missão é realizar a engenharia reversa completa de um site a partir do screenshot Desktop Above the Fold (1440x900), da análise determinística local (cores dominantes e fontes) e da árvore resumida do DOM visível.
@@ -250,5 +250,59 @@ export function buildRedesignHtmlUserPrompt({
     ``,
     `Textos/seções principais do DOM:`,
     JSON.stringify(compactDom),
+  ].join("\n");
+}
+
+export interface BlueprintAnalysisRef {
+  url: string;
+  title: string;
+  result: Pick<
+    AnalysisResult,
+    "metadata" | "visual_dna" | "wireframe_blocks" | "ux_audit"
+  >;
+  deterministic?: Pick<DeterministicAnalysis, "fonts" | "borderRadii">;
+}
+
+export const BLUEPRINT_SYSTEM_PROMPT = `Você é um Staff Product Designer e Arquiteto de Design Systems.
+Sua missão é consolidar a comparação de duas referências web analisadas (Referência A e Referência B) em um BLUEPRINT DE EXECUÇÃO acionável e pronto para uso por times de produto, design e engenharia.
+
+Responda SEMPRE em Português do Brasil (pt-BR), em JSON estritamente aderente ao schema solicitado.
+
+Diretrizes:
+1. summary_verdict: resumo direto (3 a 4 frases) destacando o ponto forte real da Referência A, o ponto forte da Referência B e a tese central do blueprint consolidado.
+2. recommended_palette: escolha os melhores tokens hexadecimais (#RRGGBB) combinando o melhor contraste e coesão de A e B (primary, secondary, surface, text, accent) e explique o porquê em rationale (2 a 3 frases).
+3. recommended_typography: defina heading_font, body_font, mono_font e radius_tokens (ex: ["--radius-sm: 6px", "--radius-md: 12px", "--radius-lg: 20px", "--radius-full: 9999px"]) coerentes com as referências.
+4. wireframe_architecture: proponha de 5 a 7 seções verticais consolidadas em ordem (do Header/Hero ao Footer), indicando em inspired_by se cada seção foi inspirada em "A", "B" ou "A+B", seu purpose claro e 2 a 4 key_elements objetivos.
+5. execution_checklist: liste de 5 a 8 diretrizes práticas de UX/UI e microcopy indicando claramente o que ADOTAR e o que EVITAR com base nos quick_wins e scores de A e B.
+6. markdown_export: versão completa, limpa e bem formatada em Markdown (títulos #, tabelas/listas, tokens de cor/tipografia, arquitetura do wireframe e checklist), pronta para colar no Notion, Figma ou usar como prompt de implementação no Cursor.`;
+
+export function buildBlueprintUserPrompt(
+  analysisA: BlueprintAnalysisRef,
+  analysisB: BlueprintAnalysisRef
+): string {
+  const summarizeRef = (label: "A" | "B", ref: BlueprintAnalysisRef) => ({
+    referencia: label,
+    url: ref.url,
+    titulo: ref.title,
+    metadata: ref.result.metadata,
+    visual_dna: {
+      consistency_score: ref.result.visual_dna.consistency_score,
+      consistency_summary: ref.result.visual_dna.consistency_summary,
+      palette: ref.result.visual_dna.palette,
+    },
+    fontes_detectadas: ref.deterministic?.fonts?.slice(0, 5) ?? [],
+    border_radii_detectados: ref.deterministic?.borderRadii?.slice(0, 6) ?? [],
+    wireframe_blocks: ref.result.wireframe_blocks,
+    ux_audit: ref.result.ux_audit,
+  });
+
+  return [
+    `Consolide as duas análises estruturadas abaixo em um Blueprint Consolidado (A + B) pronto para execução:`,
+    ``,
+    `=== REFERÊNCIA A ===`,
+    JSON.stringify(summarizeRef("A", analysisA), null, 2),
+    ``,
+    `=== REFERÊNCIA B ===`,
+    JSON.stringify(summarizeRef("B", analysisB), null, 2),
   ].join("\n");
 }

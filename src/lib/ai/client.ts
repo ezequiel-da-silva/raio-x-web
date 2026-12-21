@@ -3,16 +3,21 @@ import { z } from "zod";
 import {
   AnalysisResultSchema,
   StructuralAnalysisSchema,
+  ConsolidatedBlueprintSchema,
   type AnalysisResult,
   type StructuralAnalysisResult,
+  type ConsolidatedBlueprint,
 } from "./schema";
 import {
   SYSTEM_PROMPT,
   STRUCTURAL_SYSTEM_PROMPT,
   REDESIGN_HTML_SYSTEM_PROMPT,
+  BLUEPRINT_SYSTEM_PROMPT,
   buildUserPrompt,
   buildRedesignHtmlUserPrompt,
+  buildBlueprintUserPrompt,
   type BuildUserPromptInput,
+  type BlueprintAnalysisRef,
 } from "./prompt";
 
 const PRIMARY_GEMINI_MODEL =
@@ -548,4 +553,55 @@ export async function generateRedesignHtmlWithGemini(
   }
 
   return { htmlTailwind, modelUsed, durationMs };
+}
+
+export interface ConsolidatedBlueprintResponse {
+  result: ConsolidatedBlueprint;
+  modelUsed: string;
+  durationMs: number;
+}
+
+/**
+ * Gera um Blueprint Consolidado (A + B) usando apenas dados estruturados (sem imagens) para resposta rápida.
+ */
+export async function generateConsolidatedBlueprintWithGemini(input: {
+  analysisA: BlueprintAnalysisRef;
+  analysisB: BlueprintAnalysisRef;
+}): Promise<ConsolidatedBlueprintResponse> {
+  const userPrompt = buildBlueprintUserPrompt(input.analysisA, input.analysisB);
+  const responseJsonSchema = z.toJSONSchema(ConsolidatedBlueprintSchema);
+
+  const { text, modelUsed, durationMs } = await runGeminiChain({
+    label: "blueprint",
+    parts: [{ text: userPrompt }],
+    systemInstruction: BLUEPRINT_SYSTEM_PROMPT,
+    responseMimeType: "application/json",
+    responseJsonSchema,
+    maxOutputTokens: 4096,
+  });
+
+  let parsedJson: unknown;
+  try {
+    parsedJson = extractJsonPayload(text);
+  } catch (err) {
+    console.error("[Gemini:blueprint] Erro ao interpretar JSON retornado", {
+      model: modelUsed,
+      reason: "json_parse_error",
+      rawMessage: err instanceof Error ? err.message : String(err),
+      preview: text.slice(0, 200),
+    });
+    throw new Error("Não foi possível interpretar o JSON do Blueprint retornado pelo Gemini.");
+  }
+
+  try {
+    const result = ConsolidatedBlueprintSchema.parse(parsedJson);
+    return { result, modelUsed, durationMs };
+  } catch (err) {
+    console.error("[Gemini:blueprint] Erro de validação Zod no Blueprint", {
+      model: modelUsed,
+      reason: "zod_validation_error",
+      rawMessage: err instanceof Error ? err.message.slice(0, 300) : String(err),
+    });
+    throw err;
+  }
 }
