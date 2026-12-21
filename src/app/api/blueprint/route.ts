@@ -86,11 +86,16 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
+  const startedAt = Date.now();
   try {
     const { result, modelUsed } = await generateConsolidatedBlueprintWithGemini({
       analysisA: parsed.data.analysisA,
       analysisB: parsed.data.analysisB,
     });
+
+    console.log(
+      `[Blueprint] Concluído em ${((Date.now() - startedAt) / 1000).toFixed(1)}s (${modelUsed})`
+    );
 
     return Response.json({ ...result, modelUsed });
   } catch (err) {

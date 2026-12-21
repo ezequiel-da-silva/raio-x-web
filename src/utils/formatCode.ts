@@ -55,8 +55,9 @@ function formatHtml(raw: string): string {
   return formatted.join("\n");
 }
 
-function formatBracedCode(raw: string): string {
+function formatBracedCode(raw: string, kind: "js" | "css"): string {
   let indent = 0;
+  let bracketDepth = 0;
   let result = "";
   let inString: "'" | '"' | "`" | null = null;
   let escaped = false;
@@ -82,7 +83,13 @@ function formatBracedCode(raw: string): string {
       continue;
     }
 
-    if (ch === "{") {
+    if (ch === "[") {
+      bracketDepth += 1;
+      result += ch;
+    } else if (ch === "]") {
+      bracketDepth = Math.max(0, bracketDepth - 1);
+      result += ch;
+    } else if (ch === "{") {
       indent += 1;
       result = result.trimEnd() + " {\n" + "  ".repeat(indent);
     } else if (ch === "}") {
@@ -91,11 +98,18 @@ function formatBracedCode(raw: string): string {
     } else if (ch === ";") {
       result += ";\n" + "  ".repeat(indent);
     } else if (ch === ",") {
-      result += ",\n" + "  ".repeat(indent);
+      if (kind === "css" || bracketDepth > 0) {
+        result += ", ";
+      } else {
+        result += ",\n" + "  ".repeat(indent);
+      }
     } else if (ch === "\n" || ch === "\r") {
       // Ignora quebras redundantes ao reformatar
-    } else if (ch === " " && result.endsWith("\n" + "  ".repeat(indent))) {
-      // Evita espaço extra no início da linha
+    } else if (
+      ch === " " &&
+      (result.endsWith("\n" + "  ".repeat(indent)) || result.endsWith(", "))
+    ) {
+      // Evita espaço extra no início da linha ou após vírgula inline
     } else {
       result += ch;
     }
@@ -127,5 +141,5 @@ export function formatCodeSnippet(code: string, kind: CodeKind): string {
     return formatHtml(trimmed);
   }
 
-  return formatBracedCode(trimmed);
+  return formatBracedCode(trimmed, kind);
 }

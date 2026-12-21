@@ -227,7 +227,8 @@ async function launchBrowser() {
 
 export async function scrapePage(
   rawUrl: string,
-  mode: AnalysisMode = "fold"
+  mode: AnalysisMode = "fold",
+  onProgress?: (message: string) => void
 ): Promise<ScrapeResult> {
   const url = normalizeTargetUrl(rawUrl);
 
@@ -304,6 +305,11 @@ export async function scrapePage(
     // 1. Limpa overlays/banners de cookies antes do screenshot
     const hiddenOverlays = await page.evaluate(hideOverlaysBeforeScreenshot);
     await page.waitForTimeout(250);
+    onProgress?.(
+      mode === "full"
+        ? "Página carregada e overlays removidos — capturando faixas Desktop (1440px)..."
+        : "Página carregada e overlays removidos — capturando tela Desktop (1440×900)..."
+    );
 
     // 2. Captura 1 screenshot Desktop Above the Fold (1440x900) em JPEG base64
     const screenshotBuffer = await page.screenshot({
@@ -406,6 +412,11 @@ export async function scrapePage(
       if (sections.length > 0) {
         pageSections = sections;
       }
+      onProgress?.(
+        `Faixas Desktop (1440px · ${sections.length} blocos) capturadas — extraindo DOM e visão Mobile (390px)...`
+      );
+    } else {
+      onProgress?.("Captura Desktop (1440×900) concluída — extraindo DOM e fontes...");
     }
 
     // 3. Coleta fontes carregadas e árvore leve de elementos visíveis com computedStyle
@@ -590,6 +601,7 @@ export async function scrapePage(
           },
         });
         mobileScreenshotBase64 = mobileBuffer.toString("base64");
+        onProgress?.("Visão Mobile (390px) e DOM capturados — calculando DNA Visual...");
       } catch {
         // Fallback gracioso: se falhar captura mobile, o comparador usa o fallback rotulado
       }

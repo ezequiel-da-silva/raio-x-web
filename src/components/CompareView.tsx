@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -16,8 +16,13 @@ import {
   Check,
   CheckCircle2,
   AlertTriangle,
+  Download,
 } from "lucide-react";
-import type { SavedAnalysis } from "@/lib/storage/history";
+import {
+  getSavedBlueprint,
+  saveBlueprint,
+  type SavedAnalysis,
+} from "@/lib/storage/history";
 import type { AnalysisResult, ConsolidatedBlueprint } from "@/lib/ai/schema";
 import { normalizeHex } from "@/utils/color";
 
@@ -128,6 +133,24 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
   const left = swapped ? analysisB : analysisA;
   const right = swapped ? analysisA : analysisB;
 
+  useEffect(() => {
+    let active = true;
+    getSavedBlueprint(left.id, right.id).then((saved) => {
+      if (!active) return;
+      if (saved) {
+        setBlueprint(saved.blueprint);
+        setBlueprintModel(saved.modelUsed);
+      } else {
+        setBlueprint(null);
+        setBlueprintModel(null);
+      }
+      setBlueprintError(null);
+    });
+    return () => {
+      active = false;
+    };
+  }, [left.id, right.id]);
+
   const handleGenerateBlueprint = async () => {
     setIsGeneratingBlueprint(true);
     setBlueprintError(null);
@@ -173,6 +196,7 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
       const { modelUsed, ...bp } = data;
       setBlueprint(bp);
       setBlueprintModel(modelUsed ?? null);
+      void saveBlueprint(left.id, right.id, bp, modelUsed ?? null);
 
       setTimeout(() => {
         blueprintSectionRef.current?.scrollIntoView({
@@ -201,6 +225,20 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
     } catch {
       // Fallback silencioso
     }
+  };
+
+  const handleDownloadMarkdown = () => {
+    if (!blueprint) return;
+    const markdown = buildBlueprintMarkdown(blueprint, left, right);
+    const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "blueprint-consolidado.md";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   };
 
   const uxMetrics = [
@@ -650,23 +688,34 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
             </div>
 
             {blueprint && (
-              <button
-                type="button"
-                onClick={handleCopyMarkdown}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/40 bg-indigo-500/20 px-3.5 py-2 text-xs font-semibold text-indigo-100 transition hover:bg-indigo-500/30 cursor-pointer"
-              >
-                {copiedMarkdown ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
-                    Copiado!
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" />
-                    Copiar Markdown
-                  </>
-                )}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopyMarkdown}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/40 bg-indigo-500/20 px-3.5 py-2 text-xs font-semibold text-indigo-100 transition hover:bg-indigo-500/30 cursor-pointer"
+                >
+                  {copiedMarkdown ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      Copiado!
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      Copiar Markdown
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadMarkdown}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-800 hover:text-white cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Baixar .md
+                </button>
+              </div>
             )}
           </div>
 

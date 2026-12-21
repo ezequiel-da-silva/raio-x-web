@@ -1,4 +1,4 @@
-import type { AnalysisResult } from "@/lib/ai/schema";
+import type { AnalysisResult, ConsolidatedBlueprint } from "@/lib/ai/schema";
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
 
 export type SavedAnalysisMode = "fold" | "full" | "upload";
@@ -22,9 +22,19 @@ export type SaveAnalysisInput = Omit<SavedAnalysis, "id" | "createdAt"> & {
   createdAt?: string;
 };
 
+export interface SavedBlueprint {
+  pairKey: string;
+  analysisAId: string;
+  analysisBId: string;
+  blueprint: ConsolidatedBlueprint;
+  modelUsed: string | null;
+  createdAt: string;
+}
+
 const DB_NAME = "raiox_web_db";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = "analyses";
+const BLUEPRINTS_STORE_NAME = "blueprints";
 const MAX_STORED_ANALYSES = 30;
 
 function isIndexedDbAvailable(): boolean {
@@ -53,6 +63,9 @@ function openDatabase(): Promise<IDBDatabase> {
         const store = db.createObjectStore(STORE_NAME, { keyPath: "id" });
         store.createIndex("createdAt", "createdAt", { unique: false });
       }
+      if (!db.objectStoreNames.contains(BLUEPRINTS_STORE_NAME)) {
+        db.createObjectStore(BLUEPRINTS_STORE_NAME, { keyPath: "pairKey" });
+      }
     };
 
     request.onsuccess = () => resolve(request.result);
@@ -63,13 +76,14 @@ function openDatabase(): Promise<IDBDatabase> {
 
 function runTransaction<T>(
   mode: IDBTransactionMode,
-  executor: (store: IDBObjectStore) => IDBRequest<T>
+  executor: (store: IDBObjectStore) => IDBRequest<T>,
+  storeName: string = STORE_NAME
 ): Promise<T> {
   return openDatabase().then(
     (db) =>
       new Promise<T>((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, mode);
-        const store = tx.objectStore(STORE_NAME);
+        const tx = db.transaction(storeName, mode);
+        const store = tx.objectStore(storeName);
         const request = executor(store);
 
         request.onsuccess = () => resolve(request.result);
@@ -155,8 +169,57 @@ export async function clearHistory(): Promise<void> {
   if (!isIndexedDbAvailable()) return;
 
   try {
-    await runTransaction("readwrite", (store) => store.clear());
+    await runTransaction("readwrite", (store) => store.clear(), STORE_NAME);
+    await runTransaction("readwrite", (store) => store.clear(), BLUEPRINTS_STORE_NAME);
   } catch {
     // Ignora falhas silenciosamente
+  }
+}
+
+export async function getSavedBlueprint(
+  analysisAId: string,
+  analysisBId: string
+): Promise<SavedBlueprint | null> {
+  if (!isIndexedDbAvailable()) return null;
+
+  const pairKey = `${analysisAId}::${analysisBId}`;
+  try {
+    const item = await runTransaction<SavedBlueprint | undefined>(
+      "readonly",
+      (store) => store.get(pairKey),
+      BLUEPRINTS_STORE_NAME
+    );
+    return item ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveBlueprint(
+  analysisAId: string,
+  analysisBId: string,
+  blueprint: ConsolidatedBlueprint,
+  modelUsed: string | null
+): Promise<SavedBlueprint | null> {
+  if (!isIndexedDbAvailable()) return null;
+
+  const entry: SavedBlueprint = {
+    pairKey: `${analysisAId}::${analysisBId}`,
+    analysisAId,
+    analysisBId,
+    blueprint,
+    modelUsed,
+    createdAt: new Date().toISOString(),
+  };
+
+  try {
+    await runTransaction(
+      "readwrite",
+      (store) => store.put(entry),
+      BLUEPRINTS_STORE_NAME
+    );
+    return entry;
+  } catch {
+    return null;
   }
 }

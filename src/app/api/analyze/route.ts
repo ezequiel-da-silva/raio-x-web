@@ -323,7 +323,12 @@ export async function POST(request: Request): Promise<Response> {
                 : "Abrindo site em Chromium headless (1440×900) e removendo overlays...",
           });
 
-          scrapeResult = await scrapePage(normalizedUrl, mode);
+          scrapeResult = await scrapePage(normalizedUrl, mode, (message) => {
+            send("status", {
+              status: "scraping",
+              message,
+            });
+          });
           deterministic = runDeterministicAnalysis(scrapeResult);
 
           // Salva scraping no cache antes da IA para que falhas do Gemini permitam retry instantâneo

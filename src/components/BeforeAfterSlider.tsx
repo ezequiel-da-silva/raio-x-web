@@ -1,7 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Monitor, MoveHorizontal, Smartphone } from "lucide-react";
+import {
+  Columns2,
+  Monitor,
+  MoveHorizontal,
+  SlidersHorizontal,
+  Smartphone,
+} from "lucide-react";
 
 interface BeforeAfterSliderProps {
   originalScreenshotBase64: string;
@@ -38,20 +44,24 @@ export function BeforeAfterSlider({
 }: BeforeAfterSliderProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollFrameRef = useRef<HTMLDivElement>(null);
+  const sideBySideRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState(50);
   const [isDragging, setIsDragging] = useState(false);
   const [scale, setScale] = useState(1);
+  const [sideBySideScale, setSideBySideScale] = useState(0.45);
   const [deviceView, setDeviceView] = useState<"desktop" | "mobile">("desktop");
+  const [compareLayout, setCompareLayout] = useState<"curtain" | "side-by-side">("curtain");
 
   const isScrollMode = Boolean(fullPageScreenshotBase64);
   const hasRealMobileScreenshot = Boolean(mobileScreenshotBase64);
+  const isSideBySide = deviceView === "desktop" && isScrollMode && compareLayout === "side-by-side";
   const virtualHeight = isScrollMode ? FULL_VIRTUAL_HEIGHT : HERO_VIRTUAL_HEIGHT;
   const mobileContentHeight =
     isScrollMode || hasRealMobileScreenshot ? MOBILE_FULL_HEIGHT : MOBILE_HERO_HEIGHT;
   const safeSurface = sanitizeCssColor(surfaceColor);
 
   useEffect(() => {
-    if (deviceView !== "desktop") return;
+    if (deviceView !== "desktop" || isSideBySide) return;
     const el = containerRef.current;
     if (!el) return;
 
@@ -67,7 +77,26 @@ export function BeforeAfterSlider({
     const observer = new ResizeObserver(updateScale);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [deviceView]);
+  }, [deviceView, isSideBySide]);
+
+  useEffect(() => {
+    if (!isSideBySide) return;
+    const el = sideBySideRef.current;
+    if (!el) return;
+
+    const updateSideScale = () => {
+      const width = el.getBoundingClientRect().width;
+      if (width > 0) {
+        setSideBySideScale(width / VIRTUAL_WIDTH);
+      }
+    };
+
+    updateSideScale();
+
+    const observer = new ResizeObserver(updateSideScale);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isSideBySide]);
 
   const desktopIframeSrcDoc = useMemo(() => {
     return `<!DOCTYPE html>
@@ -256,19 +285,56 @@ export function BeforeAfterSlider({
             </button>
           </div>
 
-          <span
-            className={`shrink-0 font-mono text-zinc-400 ${
-              deviceView === "mobile" ? "text-[10px]" : "text-[11px]"
-            }`}
-          >
-            Original {Math.round(position)}% · Redesign {Math.round(100 - position)}%
-          </span>
+          {deviceView === "desktop" && isScrollMode && (
+            <div
+              role="group"
+              aria-label="Alternar modo Cortina ou Lado a Lado"
+              className="inline-flex shrink-0 rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]"
+            >
+              <button
+                type="button"
+                onClick={() => setCompareLayout("curtain")}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition cursor-pointer ${
+                  compareLayout === "curtain"
+                    ? "bg-zinc-800 text-zinc-100"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                <SlidersHorizontal className="h-3 w-3" />
+                Cortina
+              </button>
+              <button
+                type="button"
+                onClick={() => setCompareLayout("side-by-side")}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition cursor-pointer ${
+                  compareLayout === "side-by-side"
+                    ? "bg-zinc-800 text-zinc-100"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                <Columns2 className="h-3 w-3" />
+                Lado a Lado
+              </button>
+            </div>
+          )}
+
+          {!isSideBySide && (
+            <span
+              className={`shrink-0 font-mono text-zinc-400 ${
+                deviceView === "mobile" ? "text-[10px]" : "text-[11px]"
+              }`}
+            >
+              Original {Math.round(position)}% · Redesign {Math.round(100 - position)}%
+            </span>
+          )}
         </div>
       </div>
 
       {deviceView === "desktop" && isScrollMode && (
         <p className="text-center font-mono text-[11px] text-zinc-500">
-          Role dentro da moldura para comparar Página Completa (Original vs. Redesign) · arraste o divisor central
+          {isSideBySide
+            ? "Modo Lado a Lado · role Original e Redesign independentemente para inspecionar cada seção"
+            : "Role dentro da moldura para comparar Página Completa (Original vs. Redesign) · arraste o divisor central"}
         </p>
       )}
 
@@ -343,6 +409,58 @@ export function BeforeAfterSlider({
               ? "Comparando captura Mobile real (390px) vs. Redesign Mobile · role dentro do smartphone"
               : "Sem captura mobile nativa nesta análise · exibindo Original (Desktop) vs. Redesign (Mobile)"}
           </p>
+        </div>
+      ) : isSideBySide ? (
+        /* Modo Lado a Lado Desktop (scroll independente para Original e Redesign) */
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 shadow-xl shadow-black/40">
+            <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900/80 px-3.5 py-2 text-[11px] font-medium text-zinc-300">
+              <span>Original (Captura Real)</span>
+              <span className="font-mono text-[10px] text-zinc-500">1440px</span>
+            </div>
+            <div className="max-h-[680px] w-full overflow-y-auto overflow-x-hidden">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={desktopOriginalSrc}
+                alt="Captura original completa do site analisado"
+                draggable={false}
+                className="block w-full h-auto"
+              />
+            </div>
+          </div>
+
+          <div className="overflow-hidden rounded-2xl border border-indigo-500/30 bg-zinc-950 shadow-xl shadow-black/40">
+            <div className="flex items-center justify-between border-b border-zinc-800 bg-indigo-950/40 px-3.5 py-2 text-[11px] font-medium text-indigo-200">
+              <span>Redesign IA (HTML/Tailwind)</span>
+              <span className="font-mono text-[10px] text-indigo-300/70">1440px</span>
+            </div>
+            <div
+              ref={sideBySideRef}
+              className="max-h-[680px] w-full overflow-y-auto overflow-x-hidden"
+            >
+              <div
+                style={{
+                  height: `${Math.max(480, Math.round(virtualHeight * sideBySideScale))}px`,
+                  backgroundColor: safeSurface,
+                }}
+                className="relative w-full overflow-hidden"
+              >
+                <iframe
+                  title="Prévia Lado a Lado do Redesign"
+                  sandbox="allow-scripts"
+                  srcDoc={desktopIframeSrcDoc}
+                  style={{
+                    width: `${VIRTUAL_WIDTH}px`,
+                    height: `${virtualHeight}px`,
+                    transform: `scale(${sideBySideScale})`,
+                    transformOrigin: "top left",
+                    backgroundColor: safeSurface,
+                  }}
+                  className="border-0"
+                />
+              </div>
+            </div>
+          </div>
         </div>
       ) : (
         /* Wrapper externo Desktop com overflow-hidden: mantém o divisor fixo na área visível */
