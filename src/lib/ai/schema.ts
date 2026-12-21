@@ -21,6 +21,13 @@ export const MicrocopySuggestionSchema = z.object({
   current: z.string().min(1),
   suggested: z.string().min(1),
   reason: z.string().min(1),
+  section_id: z.string().optional(),
+  section_index: z.number().int().min(0).optional(),
+});
+
+export const ScoreDetailSchema = z.object({
+  reason: z.string().min(1),
+  action: z.string().min(1),
 });
 
 export const AnalysisResultSchema = z.object({
@@ -32,6 +39,8 @@ export const AnalysisResultSchema = z.object({
   visual_dna: z.object({
     consistency_score: z.number().min(0).max(100),
     consistency_summary: z.string().min(1),
+    score_reasons: z.array(z.string().min(1)).max(4).optional(),
+    improvement_actions: z.array(z.string().min(1)).max(3).optional(),
     palette: z.object({
       primary: z.string().min(4),
       secondary: z.string().min(4),
@@ -49,6 +58,13 @@ export const AnalysisResultSchema = z.object({
       contrast: z.number().min(0).max(100),
       clarity: z.number().min(0).max(100),
     }),
+    score_details: z
+      .object({
+        hierarchy: ScoreDetailSchema,
+        contrast: ScoreDetailSchema,
+        clarity: ScoreDetailSchema,
+      })
+      .optional(),
     quick_wins: z.array(z.string().min(1)).max(3),
     microcopy_suggestions: z.array(MicrocopySuggestionSchema).max(3),
   }),

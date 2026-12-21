@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LayoutTemplate, Layers, Columns2, Rows3, X } from "lucide-react";
 import type { AnalysisResult, WireframeBlock } from "@/lib/ai/schema";
+import type { ExtractedSection } from "@/lib/scraper/browser";
 
 interface WireframeTabProps {
   blocks?: AnalysisResult["wireframe_blocks"];
@@ -10,6 +11,9 @@ interface WireframeTabProps {
   screenshotBase64?: string | null;
   fullPageScreenshotBase64?: string | null;
   screenshotMimeType?: string;
+  domSections?: ExtractedSection[];
+  initialFocusedIndex?: number | null;
+  onConsumeFocus?: () => void;
   isAiLoading?: boolean;
 }
 
@@ -42,21 +46,158 @@ interface BlockBand {
   heightPct: number;
 }
 
-function computeBlockBands(blocks: WireframeBlock[]): BlockBand[] {
+function computeWeightedBandsInRange(
+  blocks: WireframeBlock[],
+  startPct: number,
+  endPct: number
+): BlockBand[] {
   if (blocks.length === 0) return [];
+  const span = Math.max(0, endPct - startPct);
   const weights = blocks.map((b) => HEIGHT_WEIGHT[b.relative_height] ?? 2);
   const totalWeight = weights.reduce((acc, w) => acc + w, 0) || 1;
 
-  let cursorPct = 0;
+  let cursorPct = startPct;
   return weights.map((w, idx) => {
     const heightPct =
       idx === weights.length - 1
-        ? Math.max(0, 100 - cursorPct)
-        : (w / totalWeight) * 100;
+        ? Math.max(0, endPct - cursorPct)
+        : (w / totalWeight) * span;
     const band = { topPct: cursorPct, heightPct };
     cursorPct += heightPct;
     return band;
   });
+}
+
+function computeBlockBands(blocks: WireframeBlock[]): BlockBand[] {
+  return computeWeightedBandsInRange(blocks, 0, 100);
+}
+
+function isHeaderOnlyBlock(block: WireframeBlock): boolean {
+  const lower = `${block.id} ${block.label}`.toLowerCase();
+  return (
+    (lower.includes("header") ||
+      lower.includes("nav") ||
+      lower.includes("cabeçalho") ||
+      lower.includes("cabecalho")) &&
+    !lower.includes("hero")
+  );
+}
+
+function isFooterBlock(block: WireframeBlock): boolean {
+  const lower = `${block.id} ${block.label}`.toLowerCase();
+  return lower.includes("footer") || lower.includes("rodap");
+}
+
+function resolveBlockBands(
+  blocks: WireframeBlock[],
+  domSections?: ExtractedSection[]
+): { bands: BlockBand[]; usesRealCoords: boolean } {
+  if (blocks.length === 0) {
+    return { bands: [], usesRealCoords: false };
+  }
+
+  const validSections = (domSections ?? [])
+    .filter((s) => s.heightPct > 0)
+    .sort((a, b) => a.topPct - b.topPct);
+
+  // Fallback por peso SM/MD/LG apenas quando não houver coordenadas DOM reais (ex.: upload de print)
+  if (validSections.length === 0) {
+    return { bands: computeBlockBands(blocks), usesRealCoords: false };
+  }
+
+  // Mapeamento 1:1 direto quando a quantidade de blocos e seções DOM coincide
+  if (blocks.length === validSections.length) {
+    return {
+      bands: validSections.map((s) => ({
+        topPct: s.topPct,
+        heightPct: s.heightPct,
+      })),
+      usesRealCoords: true,
+    };
+  }
+
+  const result: Array<BlockBand | null> = new Array(blocks.length).fill(null);
+  let blockStart = 0;
+  let blockEnd = blocks.length - 1;
+  let secStart = 0;
+  let secEnd = validSections.length - 1;
+
+  // Ancora Header real quando o primeiro bloco é exclusivamente Header/Nav
+  if (
+    blockStart <= blockEnd &&
+    secStart <= secEnd &&
+    isHeaderOnlyBlock(blocks[blockStart]) &&
+    validSections[secStart].tag === "header"
+  ) {
+    result[blockStart] = {
+      topPct: validSections[secStart].topPct,
+      heightPct: validSections[secStart].heightPct,
+    };
+    blockStart += 1;
+    secStart += 1;
+  }
+
+  // Ancora Footer real quando o último bloco é Footer/Rodapé
+  if (
+    blockStart <= blockEnd &&
+    secStart <= secEnd &&
+    isFooterBlock(blocks[blockEnd]) &&
+    validSections[secEnd].tag === "footer"
+  ) {
+    result[blockEnd] = {
+      topPct: validSections[secEnd].topPct,
+      heightPct: validSections[secEnd].heightPct,
+    };
+    blockEnd -= 1;
+    secEnd -= 1;
+  }
+
+  const midBlocks = blocks.slice(blockStart, blockEnd + 1);
+  const midSections = validSections.slice(secStart, secEnd + 1);
+
+  if (midBlocks.length > 0) {
+    if (midSections.length === 0) {
+      const prevBand = blockStart > 0 ? result[blockStart - 1] : null;
+      const nextBand = blockEnd + 1 < blocks.length ? result[blockEnd + 1] : null;
+      const spanStart = prevBand ? prevBand.topPct + prevBand.heightPct : 0;
+      const spanEnd = nextBand ? nextBand.topPct : 100;
+      const fallbackMid = computeWeightedBandsInRange(midBlocks, spanStart, spanEnd);
+      fallbackMid.forEach((b, i) => {
+        result[blockStart + i] = b;
+      });
+    } else if (midBlocks.length <= midSections.length) {
+      // Agrupa seções DOM reais adjacentes preservando topPct/heightPct exatos do DOM
+      for (let i = 0; i < midBlocks.length; i += 1) {
+        const sliceStart = Math.floor((i * midSections.length) / midBlocks.length);
+        const sliceEnd = Math.max(
+          sliceStart,
+          Math.floor(((i + 1) * midSections.length) / midBlocks.length) - 1
+        );
+        const first = midSections[sliceStart];
+        const last = midSections[sliceEnd];
+        const topPct = first.topPct;
+        const bottomPct = Math.min(100, last.topPct + last.heightPct);
+        result[blockStart + i] = {
+          topPct,
+          heightPct: Math.max(2, bottomPct - topPct),
+        };
+      }
+    } else {
+      // Quando a IA detalhou mais sub-blocos do que <section>s no DOM, distribui dentro da faixa real do DOM
+      const spanStart = midSections[0].topPct;
+      const lastSec = midSections[midSections.length - 1];
+      const spanEnd = Math.min(100, lastSec.topPct + lastSec.heightPct);
+      const distributed = computeWeightedBandsInRange(midBlocks, spanStart, spanEnd);
+      distributed.forEach((b, i) => {
+        result[blockStart + i] = b;
+      });
+    }
+  }
+
+  return {
+    bands: result.map((b) => b ?? { topPct: 0, heightPct: 10 }),
+    usesRealCoords: true,
+  };
 }
 
 function shortenFlowLabel(block: WireframeBlock): string {
@@ -171,6 +312,9 @@ export function WireframeTab({
   screenshotBase64,
   fullPageScreenshotBase64,
   screenshotMimeType = "image/jpeg",
+  domSections,
+  initialFocusedIndex,
+  onConsumeFocus,
   isAiLoading,
 }: WireframeTabProps) {
   const [viewMode, setViewMode] = useState<"split" | "wireframe">("split");
@@ -205,7 +349,10 @@ export function WireframeTab({
     setHoveredIndex(null);
   };
 
-  const bands = useMemo(() => computeBlockBands(blocks ?? []), [blocks]);
+  const { bands, usesRealCoords } = useMemo(
+    () => resolveBlockBands(blocks ?? [], domSections),
+    [blocks, domSections]
+  );
 
   const scrollScreenshotToBand = useCallback(
     (index: number) => {
@@ -230,6 +377,33 @@ export function WireframeTab({
     },
     [bands]
   );
+
+  useEffect(() => {
+    if (
+      initialFocusedIndex === null ||
+      initialFocusedIndex === undefined ||
+      !blocks ||
+      initialFocusedIndex < 0 ||
+      initialFocusedIndex >= blocks.length
+    ) {
+      return;
+    }
+
+    setViewMode("split");
+    setLockedIndex(initialFocusedIndex);
+    setHoveredIndex(null);
+
+    const timer = window.setTimeout(() => {
+      scrollScreenshotToBand(initialFocusedIndex);
+      cardRefs.current[initialFocusedIndex]?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+      onConsumeFocus?.();
+    }, 90);
+
+    return () => window.clearTimeout(timer);
+  }, [initialFocusedIndex, blocks, scrollScreenshotToBand, onConsumeFocus]);
 
   const handleCardEnter = (index: number) => {
     setHoveredIndex(index);
@@ -289,6 +463,11 @@ export function WireframeTab({
               <span className="hidden sm:inline font-mono text-[11px] text-zinc-500">
                 · 1440px Desktop
               </span>
+              {usesRealCoords && (
+                <span className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                  Coordenadas DOM
+                </span>
+              )}
             </div>
             {flowSummary && (
               <p className="truncate text-[11px] text-zinc-400">

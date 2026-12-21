@@ -5,13 +5,55 @@ import {
   Sparkles,
   MessageSquareText,
   ArrowRight,
+  LocateFixed,
   Zap,
 } from "lucide-react";
-import type { AnalysisResult } from "@/lib/ai/schema";
+import type {
+  AnalysisResult,
+  MicrocopySuggestion,
+  WireframeBlock,
+} from "@/lib/ai/schema";
 
 interface UxAuditTabProps {
   uxAudit?: AnalysisResult["ux_audit"];
+  wireframeBlocks?: WireframeBlock[];
+  onFocusWireframeSection?: (index: number) => void;
   isAiLoading?: boolean;
+}
+
+function resolveMicrocopySectionIndex(
+  item: MicrocopySuggestion,
+  blocks?: WireframeBlock[]
+): number | null {
+  if (!blocks || blocks.length === 0) return null;
+
+  if (
+    typeof item.section_index === "number" &&
+    Number.isInteger(item.section_index) &&
+    item.section_index >= 0 &&
+    item.section_index < blocks.length
+  ) {
+    return item.section_index;
+  }
+
+  if (item.section_id) {
+    const targetId = item.section_id.trim().toLowerCase();
+    const exactIdx = blocks.findIndex((b) => b.id.trim().toLowerCase() === targetId);
+    if (exactIdx !== -1) return exactIdx;
+  }
+
+  const hint = item.element.toLowerCase();
+  const heuristicIdx = blocks.findIndex((b) => {
+    const text = `${b.id} ${b.label}`.toLowerCase();
+    if (hint.includes("hero") && text.includes("hero")) return true;
+    if ((hint.includes("header") || hint.includes("nav") || hint.includes("menu")) && (text.includes("header") || text.includes("nav"))) return true;
+    if ((hint.includes("footer") || hint.includes("rodap")) && (text.includes("footer") || text.includes("rodap"))) return true;
+    if ((hint.includes("preç") || hint.includes("plan")) && (text.includes("preç") || text.includes("plan"))) return true;
+    if (hint.includes("cta") && (text.includes("cta") || text.includes("hero"))) return true;
+    return false;
+  });
+
+  return heuristicIdx !== -1 ? heuristicIdx : null;
 }
 
 function getScoreStyle(score: number) {
@@ -39,7 +81,12 @@ function getScoreStyle(score: number) {
   };
 }
 
-export function UxAuditTab({ uxAudit, isAiLoading }: UxAuditTabProps) {
+export function UxAuditTab({
+  uxAudit,
+  wireframeBlocks,
+  onFocusWireframeSection,
+  isAiLoading,
+}: UxAuditTabProps) {
   if (!uxAudit) {
     return (
       <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-4 animate-tab-enter">
@@ -60,22 +107,25 @@ export function UxAuditTab({ uxAudit, isAiLoading }: UxAuditTabProps) {
 
   const scoreCards = [
     {
-      key: "hierarchy",
+      key: "hierarchy" as const,
       title: "Hierarquia Visual",
       subtitle: "Escaneabilidade, foco e peso tipográfico",
       value: uxAudit.scores.hierarchy,
+      detail: uxAudit.score_details?.hierarchy,
     },
     {
-      key: "contrast",
+      key: "contrast" as const,
       title: "Contraste",
       subtitle: "Legibilidade e separação figura/fundo",
       value: uxAudit.scores.contrast,
+      detail: uxAudit.score_details?.contrast,
     },
     {
-      key: "clarity",
+      key: "clarity" as const,
       title: "Clareza",
       subtitle: "Proposta de valor e direcionamento do CTA",
       value: uxAudit.scores.clarity,
+      detail: uxAudit.score_details?.clarity,
     },
   ];
 
@@ -88,35 +138,50 @@ export function UxAuditTab({ uxAudit, isAiLoading }: UxAuditTabProps) {
           return (
             <div
               key={card.key}
-              className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-3"
+              className="flex flex-col justify-between rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-3"
             >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-semibold text-zinc-100">
-                    {card.title}
-                  </h3>
-                  <p className="text-xs text-zinc-400">{card.subtitle}</p>
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-zinc-100">
+                      {card.title}
+                    </h3>
+                    <p className="text-xs text-zinc-400">{card.subtitle}</p>
+                  </div>
+                  <span
+                    className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${style.badge}`}
+                  >
+                    {style.label}
+                  </span>
                 </div>
-                <span
-                  className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${style.badge}`}
-                >
-                  {style.label}
-                </span>
+
+                <div className="flex items-baseline gap-1.5">
+                  <span className={`text-3xl font-bold tabular-nums ${style.ring}`}>
+                    {Math.round(card.value)}
+                  </span>
+                  <span className="text-xs text-zinc-500">/ 100</span>
+                </div>
+
+                <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800">
+                  <div
+                    className={`h-full rounded-full transition-all duration-700 ${style.bar}`}
+                    style={{ width: `${Math.min(100, Math.max(0, card.value))}%` }}
+                  />
+                </div>
               </div>
 
-              <div className="flex items-baseline gap-1.5">
-                <span className={`text-3xl font-bold tabular-nums ${style.ring}`}>
-                  {Math.round(card.value)}
-                </span>
-                <span className="text-xs text-zinc-500">/ 100</span>
-              </div>
-
-              <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800">
-                <div
-                  className={`h-full rounded-full transition-all duration-700 ${style.bar}`}
-                  style={{ width: `${Math.min(100, Math.max(0, card.value))}%` }}
-                />
-              </div>
+              {card.detail && (
+                <div className="space-y-1.5 border-t border-zinc-800/80 pt-3 text-xs leading-relaxed">
+                  <p className="text-zinc-300">
+                    <span className="font-semibold text-zinc-400">Por quê:</span>{" "}
+                    {card.detail.reason}
+                  </p>
+                  <p className="text-emerald-300/90">
+                    <span className="font-semibold text-emerald-400">Como melhorar:</span>{" "}
+                    {card.detail.action}
+                  </p>
+                </div>
+              )}
             </div>
           );
         })}
@@ -181,33 +246,51 @@ export function UxAuditTab({ uxAudit, isAiLoading }: UxAuditTabProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-800/80 text-sm">
-                {uxAudit.microcopy_suggestions.map((item, idx) => (
-                  <tr
-                    key={`${item.element}-${idx}`}
-                    className="hover:bg-zinc-900/80 transition-colors align-top"
-                  >
-                    <td className="px-5 py-4 font-medium text-zinc-200 whitespace-nowrap">
-                      <span className="inline-flex items-center gap-1.5 rounded-md bg-zinc-800 px-2.5 py-1 text-xs">
-                        <Sparkles className="h-3 w-3 text-indigo-400" />
-                        {item.element}
-                      </span>
-                    </td>
-                    <td className="px-5 py-4 text-zinc-400 max-w-[240px]">
-                      <span className="line-through decoration-rose-500/60">
-                        “{item.current}”
-                      </span>
-                    </td>
-                    <td className="px-5 py-4 text-emerald-300 font-medium max-w-[260px]">
-                      <span className="inline-flex items-start gap-1.5">
-                        <ArrowRight className="mt-1 h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                        <span>“{item.suggested}”</span>
-                      </span>
-                    </td>
-                    <td className="px-5 py-4 text-xs leading-relaxed text-zinc-300 max-w-[300px]">
-                      {item.reason}
-                    </td>
-                  </tr>
-                ))}
+                {uxAudit.microcopy_suggestions.map((item, idx) => {
+                  const targetSectionIdx = resolveMicrocopySectionIndex(
+                    item,
+                    wireframeBlocks
+                  );
+                  return (
+                    <tr
+                      key={`${item.element}-${idx}`}
+                      className="hover:bg-zinc-900/80 transition-colors align-top"
+                    >
+                      <td className="px-5 py-4 font-medium text-zinc-200 whitespace-nowrap">
+                        <div className="flex flex-col items-start gap-2">
+                          <span className="inline-flex items-center gap-1.5 rounded-md bg-zinc-800 px-2.5 py-1 text-xs">
+                            <Sparkles className="h-3 w-3 text-indigo-400" />
+                            {item.element}
+                          </span>
+                          {targetSectionIdx !== null && onFocusWireframeSection && (
+                            <button
+                              type="button"
+                              onClick={() => onFocusWireframeSection(targetSectionIdx)}
+                              className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-300 transition hover:bg-indigo-500/20 hover:text-indigo-200 cursor-pointer"
+                            >
+                              <LocateFixed className="h-3 w-3" />
+                              Ver na página
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-5 py-4 text-zinc-400 max-w-[240px]">
+                        <span className="line-through decoration-rose-500/60">
+                          “{item.current}”
+                        </span>
+                      </td>
+                      <td className="px-5 py-4 text-emerald-300 font-medium max-w-[260px]">
+                        <span className="inline-flex items-start gap-1.5">
+                          <ArrowRight className="mt-1 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                          <span>“{item.suggested}”</span>
+                        </span>
+                      </td>
+                      <td className="px-5 py-4 text-xs leading-relaxed text-zinc-300 max-w-[300px]">
+                        {item.reason}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

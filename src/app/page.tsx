@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import type { AnalysisResult } from "@/lib/ai/schema";
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
+import type { CaptureInfo, PageAssets } from "@/lib/scraper/browser";
 import {
   clearHistory,
   deleteAnalysis,
@@ -41,6 +42,8 @@ interface ScreenshotPayload {
   screenshot: string;
   fullPageScreenshot?: string;
   mobileScreenshot?: string;
+  assets?: PageAssets;
+  captureInfo?: CaptureInfo;
   mimeType?: string;
   title: string;
   finalUrl: string;
@@ -160,6 +163,16 @@ export default function HomePage() {
   const [deterministic, setDeterministic] = useState<DeterministicAnalysis | null>(null);
   const [aiResult, setAiResult] = useState<AnalysisResult | null>(null);
   const [modelUsed, setModelUsed] = useState<string | null>(null);
+  const [focusedWireframeIndex, setFocusedWireframeIndex] = useState<number | null>(null);
+
+  const handleFocusWireframeSection = useCallback((index: number) => {
+    setFocusedWireframeIndex(index);
+    setActiveTab("wireframe");
+  }, []);
+
+  const handleConsumeWireframeFocus = useCallback(() => {
+    setFocusedWireframeIndex(null);
+  }, []);
 
   // Fase 2: Histórico local (IndexedDB) + Modo Comparação
   const [history, setHistory] = useState<SavedAnalysis[]>([]);
@@ -277,6 +290,8 @@ export default function HomePage() {
           mimeType: shot.mimeType,
           fullPageScreenshot: shot.fullPageScreenshot,
           mobileScreenshot: shot.mobileScreenshot,
+          assets: shot.assets,
+          captureInfo: shot.captureInfo,
           deterministic: latestDeterministicRef.current ?? undefined,
           result: data,
         }).then(() => refreshHistory());
@@ -492,6 +507,8 @@ export default function HomePage() {
       mimeType: saved.mimeType,
       fullPageScreenshot: saved.fullPageScreenshot,
       mobileScreenshot: saved.mobileScreenshot,
+      assets: saved.assets,
+      captureInfo: saved.captureInfo,
       title: saved.title,
       finalUrl: saved.url,
     });
@@ -856,12 +873,17 @@ export default function HomePage() {
                   screenshotBase64={screenshotData?.screenshot}
                   fullPageScreenshotBase64={screenshotData?.fullPageScreenshot}
                   screenshotMimeType={screenshotData?.mimeType}
+                  domSections={screenshotData?.assets?.sections}
+                  initialFocusedIndex={focusedWireframeIndex}
+                  onConsumeFocus={handleConsumeWireframeFocus}
                   isAiLoading={isLoading}
                 />
               )}
               {activeTab === "ux_audit" && (
                 <UxAuditTab
                   uxAudit={aiResult?.ux_audit}
+                  wireframeBlocks={aiResult?.wireframe_blocks}
+                  onFocusWireframeSection={handleFocusWireframeSection}
                   isAiLoading={isLoading}
                 />
               )}
@@ -871,6 +893,7 @@ export default function HomePage() {
                   fullPageScreenshotBase64={screenshotData?.fullPageScreenshot}
                   mobileScreenshotBase64={screenshotData?.mobileScreenshot}
                   screenshotMimeType={screenshotData?.mimeType}
+                  captureInfo={screenshotData?.captureInfo}
                   surfaceColor={aiResult?.visual_dna.palette.surface}
                   redesignHero={aiResult?.redesign_hero}
                   isAiLoading={isLoading}

@@ -11,6 +11,7 @@ import {
   Wand2,
 } from "lucide-react";
 import type { AnalysisResult } from "@/lib/ai/schema";
+import type { CaptureInfo } from "@/lib/scraper/browser";
 import { BeforeAfterSlider } from "@/components/BeforeAfterSlider";
 import { formatCodeSnippet } from "@/utils/formatCode";
 
@@ -19,6 +20,7 @@ interface RedesignTabProps {
   fullPageScreenshotBase64?: string | null;
   mobileScreenshotBase64?: string | null;
   screenshotMimeType?: string;
+  captureInfo?: CaptureInfo;
   surfaceColor?: string;
   redesignHero?: AnalysisResult["redesign_hero"];
   isAiLoading?: boolean;
@@ -31,6 +33,7 @@ export function RedesignTab({
   fullPageScreenshotBase64,
   mobileScreenshotBase64,
   screenshotMimeType = "image/jpeg",
+  captureInfo,
   surfaceColor,
   redesignHero,
   isAiLoading,
@@ -113,6 +116,7 @@ export function RedesignTab({
         fullPageScreenshotBase64={fullPageScreenshotBase64}
         mobileScreenshotBase64={mobileScreenshotBase64}
         originalScreenshotMimeType={screenshotMimeType}
+        captureInfo={captureInfo}
         surfaceColor={surfaceColor}
         redesignHtmlTailwind={redesignHero.html_tailwind}
       />

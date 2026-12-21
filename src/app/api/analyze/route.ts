@@ -16,6 +16,8 @@ import {
   normalizeTargetUrl,
   scrapePage,
   type AnalysisMode,
+  type CaptureInfo,
+  type PageAssets,
   type ScrapeResult,
 } from "@/lib/scraper/browser";
 
@@ -29,6 +31,8 @@ interface CachedAnalysisEntry {
   screenshot: string;
   fullPageScreenshot?: string;
   mobileScreenshot?: string;
+  assets?: PageAssets;
+  captureInfo?: CaptureInfo;
   title: string;
   finalUrl: string;
   deterministic: DeterministicAnalysis;
@@ -290,6 +294,8 @@ export async function POST(request: Request): Promise<Response> {
             screenshot: cached.screenshot,
             fullPageScreenshot: cached.fullPageScreenshot,
             mobileScreenshot: cached.mobileScreenshot,
+            assets: cached.assets,
+            captureInfo: cached.captureInfo,
             title: cached.title,
             finalUrl: cached.finalUrl,
             cached: true,
@@ -342,6 +348,8 @@ export async function POST(request: Request): Promise<Response> {
           screenshot: scrapeResult.screenshotBase64,
           fullPageScreenshot: scrapeResult.fullPageScreenshotBase64,
           mobileScreenshot: scrapeResult.mobileScreenshotBase64,
+          assets: scrapeResult.assets,
+          captureInfo: scrapeResult.captureInfo,
           title: scrapeResult.title,
           finalUrl: scrapeResult.finalUrl,
           warning: scrapeResult.warning,
@@ -371,6 +379,7 @@ export async function POST(request: Request): Promise<Response> {
           screenshotBase64: scrapeResult.screenshotBase64,
           fullPageScreenshotBase64: scrapeResult.fullPageScreenshotBase64,
           pageSections: scrapeResult.pageSections,
+          pageAssets: scrapeResult.assets,
           domTree: scrapeResult.domTree,
           deterministic,
         };
@@ -498,6 +507,8 @@ export async function POST(request: Request): Promise<Response> {
             screenshot: scrapeResult.screenshotBase64,
             fullPageScreenshot: scrapeResult.fullPageScreenshotBase64,
             mobileScreenshot: scrapeResult.mobileScreenshotBase64,
+            assets: scrapeResult.assets,
+            captureInfo: scrapeResult.captureInfo,
             title: scrapeResult.title,
             finalUrl: scrapeResult.finalUrl,
             deterministic,

@@ -3,17 +3,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Columns2,
+  Info,
   Monitor,
   MoveHorizontal,
   SlidersHorizontal,
   Smartphone,
 } from "lucide-react";
+import type { CaptureInfo } from "@/lib/scraper/browser";
 
 interface BeforeAfterSliderProps {
   originalScreenshotBase64: string;
   fullPageScreenshotBase64?: string | null;
   mobileScreenshotBase64?: string | null;
   originalScreenshotMimeType?: string;
+  captureInfo?: CaptureInfo;
   surfaceColor?: string;
   redesignHtmlTailwind: string;
 }
@@ -23,7 +26,6 @@ const HERO_VIRTUAL_HEIGHT = 900;
 const FULL_VIRTUAL_HEIGHT = 3600;
 const MOBILE_WIDTH = 390;
 const MOBILE_HERO_HEIGHT = 680;
-const MOBILE_FULL_HEIGHT = 2400;
 
 function sanitizeCssColor(color?: string): string {
   if (!color) return "#08090A";
@@ -39,12 +41,14 @@ export function BeforeAfterSlider({
   fullPageScreenshotBase64,
   mobileScreenshotBase64,
   originalScreenshotMimeType = "image/jpeg",
+  captureInfo,
   surfaceColor,
   redesignHtmlTailwind,
 }: BeforeAfterSliderProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollFrameRef = useRef<HTMLDivElement>(null);
   const sideBySideRef = useRef<HTMLDivElement>(null);
+  const mobileIframeRef = useRef<HTMLIFrameElement>(null);
   const [position, setPosition] = useState(50);
   const [isDragging, setIsDragging] = useState(false);
   const [scale, setScale] = useState(1);
@@ -54,11 +58,26 @@ export function BeforeAfterSlider({
 
   const isScrollMode = Boolean(fullPageScreenshotBase64);
   const hasRealMobileScreenshot = Boolean(mobileScreenshotBase64);
-  const isSideBySide = deviceView === "desktop" && isScrollMode && compareLayout === "side-by-side";
+  const canToggleLayout =
+    (deviceView === "desktop" && isScrollMode) ||
+    (deviceView === "mobile" && (isScrollMode || hasRealMobileScreenshot));
+  const isSideBySide = canToggleLayout && compareLayout === "side-by-side";
+  const isDesktopSideBySide = deviceView === "desktop" && isSideBySide;
   const virtualHeight = isScrollMode ? FULL_VIRTUAL_HEIGHT : HERO_VIRTUAL_HEIGHT;
-  const mobileContentHeight =
-    isScrollMode || hasRealMobileScreenshot ? MOBILE_FULL_HEIGHT : MOBILE_HERO_HEIGHT;
   const safeSurface = sanitizeCssColor(surfaceColor);
+
+  const handleMobileCurtainScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      const el = e.currentTarget;
+      const maxScroll = el.scrollHeight - el.clientHeight;
+      const ratio = maxScroll > 0 ? Math.min(1, Math.max(0, el.scrollTop / maxScroll)) : 0;
+      mobileIframeRef.current?.contentWindow?.postMessage(
+        { type: "raiox-sync-scroll", ratio },
+        "*"
+      );
+    },
+    []
+  );
 
   useEffect(() => {
     if (deviceView !== "desktop" || isSideBySide) return;
@@ -80,7 +99,7 @@ export function BeforeAfterSlider({
   }, [deviceView, isSideBySide]);
 
   useEffect(() => {
-    if (!isSideBySide) return;
+    if (!isDesktopSideBySide) return;
     const el = sideBySideRef.current;
     if (!el) return;
 
@@ -96,7 +115,7 @@ export function BeforeAfterSlider({
     const observer = new ResizeObserver(updateSideScale);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [isSideBySide]);
+  }, [isDesktopSideBySide]);
 
   const desktopIframeSrcDoc = useMemo(() => {
     return `<!DOCTYPE html>
@@ -135,16 +154,28 @@ export function BeforeAfterSlider({
         padding: 0;
         background-color: ${safeSurface};
         width: 100%;
-        min-height: ${mobileContentHeight}px;
+        min-height: ${MOBILE_HERO_HEIGHT}px;
         overflow-x: hidden;
       }
     </style>
   </head>
   <body>
     ${redesignHtmlTailwind}
+    <script>
+      window.addEventListener("message", function (event) {
+        if (!event.data || event.data.type !== "raiox-sync-scroll") return;
+        var ratio = Number(event.data.ratio);
+        if (!Number.isFinite(ratio)) return;
+        var maxScroll = Math.max(
+          0,
+          document.documentElement.scrollHeight - window.innerHeight
+        );
+        window.scrollTo({ top: ratio * maxScroll, behavior: "instant" });
+      });
+    </script>
   </body>
 </html>`;
-  }, [redesignHtmlTailwind, safeSurface, mobileContentHeight]);
+  }, [redesignHtmlTailwind, safeSurface]);
 
   const updatePositionFromClientX = useCallback((clientX: number) => {
     const rect = containerRef.current?.getBoundingClientRect();
@@ -285,7 +316,7 @@ export function BeforeAfterSlider({
             </button>
           </div>
 
-          {deviceView === "desktop" && isScrollMode && (
+          {canToggleLayout && (
             <div
               role="group"
               aria-label="Alternar modo Cortina ou Lado a Lado"
@@ -330,6 +361,17 @@ export function BeforeAfterSlider({
         </div>
       </div>
 
+      {captureInfo?.isPartialCapture && (
+        <div className="flex items-center justify-center gap-1.5 rounded-lg border border-amber-500/25 bg-amber-950/20 px-3 py-1.5 text-[11px] text-amber-200/90">
+          <Info className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <span>
+            Captura parcial (~{captureInfo.capturedPct}% da página ·{" "}
+            {captureInfo.capturedHeight.toLocaleString("pt-BR")}px de{" "}
+            {captureInfo.totalHeight.toLocaleString("pt-BR")}px)
+          </span>
+        </div>
+      )}
+
       {deviceView === "desktop" && isScrollMode && (
         <p className="text-center font-mono text-[11px] text-zinc-500">
           {isSideBySide
@@ -339,51 +381,96 @@ export function BeforeAfterSlider({
       )}
 
       {deviceView === "mobile" ? (
-        /* Moldura Smartphone 390px centralizada com comparador Antes/Depois e scroll interno */
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-950/70 py-6 px-4">
-          <div className="w-full max-w-[390px] overflow-hidden rounded-[2.25rem] border-[6px] border-zinc-800 bg-zinc-950 shadow-2xl shadow-black/60 ring-1 ring-zinc-700/60">
-            {/* Barra superior estilo smartphone */}
-            <div className="flex items-center justify-between bg-zinc-900 px-5 py-2 text-[10px] font-mono text-zinc-400 border-b border-zinc-800">
-              <span>9:41</span>
-              <span className="h-3.5 w-16 rounded-full bg-zinc-950 border border-zinc-800" />
-              <span>390px</span>
-            </div>
+        isSideBySide ? (
+          /* Modo Lado a Lado Mobile (390px): dois smartphones com scroll independente */
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-950/70 py-6 px-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 justify-items-center">
+              <div className="w-full max-w-[390px] overflow-hidden rounded-[2.25rem] border-[6px] border-zinc-800 bg-zinc-950 shadow-2xl shadow-black/60 ring-1 ring-zinc-700/60">
+                <div className="flex items-center justify-between bg-zinc-900 px-5 py-2 text-[10px] font-mono text-zinc-400 border-b border-zinc-800">
+                  <span>{leftBadgeLabel}</span>
+                  <span>390px</span>
+                </div>
+                <div className="h-[680px] w-full overflow-y-auto overflow-x-hidden">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={mobileOriginalSrc}
+                    alt={
+                      hasRealMobileScreenshot
+                        ? "Captura mobile original (390px) do site analisado"
+                        : "Captura original desktop (fallback para comparação mobile)"
+                    }
+                    draggable={false}
+                    className="block w-full h-auto"
+                  />
+                </div>
+              </div>
 
-            {/* Área visível do smartphone com divisor compacto fixo e conteúdo rolável */}
-            <div className="relative h-[680px] w-full overflow-hidden">
-              <div
-                ref={scrollFrameRef}
-                className="h-full w-full overflow-y-auto overflow-x-hidden"
-              >
+              <div className="w-full max-w-[390px] overflow-hidden rounded-[2.25rem] border-[6px] border-indigo-500/40 bg-zinc-950 shadow-2xl shadow-black/60 ring-1 ring-indigo-500/30">
+                <div className="flex items-center justify-between bg-indigo-950/50 px-5 py-2 text-[10px] font-mono text-indigo-200 border-b border-indigo-500/20">
+                  <span>{rightBadgeLabel}</span>
+                  <span>390px</span>
+                </div>
                 <div
-                  ref={containerRef}
-                  onPointerDown={handlePointerDown}
-                  onPointerMove={handlePointerMove}
-                  onPointerUp={handlePointerUp}
-                  onPointerCancel={() => setIsDragging(false)}
-                  style={{ height: `${mobileContentHeight}px` }}
-                  className="relative w-full select-none"
+                  style={{ backgroundColor: safeSurface }}
+                  className="h-[680px] w-full overflow-hidden"
                 >
-                  {/* Camada base (Direita / Depois): Redesign IA responsivo 390px */}
-                  <div
+                  <iframe
+                    title="Prévia Mobile Lado a Lado do Redesign (390px)"
+                    sandbox="allow-scripts"
+                    srcDoc={mobileIframeSrcDoc}
                     style={{ backgroundColor: safeSurface }}
-                    className="absolute inset-0 overflow-hidden"
-                  >
-                    <iframe
-                      title="Prévia Mobile do Redesign (390px)"
-                      sandbox="allow-scripts"
-                      srcDoc={mobileIframeSrcDoc}
-                      style={{
-                        height: `${mobileContentHeight}px`,
-                        backgroundColor: safeSurface,
-                      }}
-                      className={`block w-full border-0 ${isDragging ? "pointer-events-none" : ""}`}
-                    />
-                  </div>
+                    className="block h-full w-full border-0"
+                  />
+                </div>
+              </div>
+            </div>
+            <p className="mt-4 text-center font-mono text-[11px] text-zinc-500">
+              Modo Lado a Lado Mobile (390px) · role Original e Redesign independentemente
+            </p>
+          </div>
+        ) : (
+          /* Moldura Smartphone 390px centralizada com Cortina + scroll proporcional sincronizado */
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-950/70 py-6 px-4">
+            <div className="w-full max-w-[390px] overflow-hidden rounded-[2.25rem] border-[6px] border-zinc-800 bg-zinc-950 shadow-2xl shadow-black/60 ring-1 ring-zinc-700/60">
+              {/* Barra superior estilo smartphone */}
+              <div className="flex items-center justify-between bg-zinc-900 px-5 py-2 text-[10px] font-mono text-zinc-400 border-b border-zinc-800">
+                <span>9:41</span>
+                <span className="h-3.5 w-16 rounded-full bg-zinc-950 border border-zinc-800" />
+                <span>390px</span>
+              </div>
 
-                  {/* Camada superior recortada (Esquerda / Antes): Screenshot Mobile Real (ou fallback Desktop) */}
+              {/* Área visível do smartphone com scroll proporcional sincronizado */}
+              <div
+                ref={containerRef}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={() => setIsDragging(false)}
+                className="relative h-[680px] w-full overflow-hidden select-none"
+              >
+                {/* Camada base (Direita / Depois): Redesign IA 390px sincronizado proporcionalmente */}
+                <div
+                  style={{ backgroundColor: safeSurface }}
+                  className="absolute inset-0 overflow-hidden pointer-events-none"
+                >
+                  <iframe
+                    ref={mobileIframeRef}
+                    title="Prévia Mobile do Redesign (390px)"
+                    sandbox="allow-scripts"
+                    srcDoc={mobileIframeSrcDoc}
+                    style={{ backgroundColor: safeSurface }}
+                    className="block h-full w-full border-0"
+                  />
+                </div>
+
+                {/* Camada superior rolável (Esquerda / Antes): captura real em altura natural + driver de scroll */}
+                <div
+                  ref={scrollFrameRef}
+                  onScroll={handleMobileCurtainScroll}
+                  className="absolute inset-0 z-10 overflow-y-auto overflow-x-hidden"
+                >
                   <div
-                    className="absolute inset-0 pointer-events-none"
+                    className="w-full pointer-events-none"
                     style={{ clipPath: `inset(0 ${100 - position}% 0 0)` }}
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -395,22 +482,22 @@ export function BeforeAfterSlider({
                           : "Captura original desktop (fallback para comparação mobile)"
                       }
                       draggable={false}
-                      className="h-full w-full object-cover object-top"
+                      className="block w-full h-auto"
                     />
                   </div>
                 </div>
-              </div>
 
-              {renderSliderOverlay(true)}
+                {renderSliderOverlay(true)}
+              </div>
             </div>
+            <p className="mt-3 text-center font-mono text-[11px] text-zinc-500">
+              {hasRealMobileScreenshot
+                ? "Comparando captura Mobile real (390px) vs. Redesign Mobile · scroll proporcional sincronizado"
+                : "Sem captura mobile nativa nesta análise · exibindo Original (Desktop) vs. Redesign (Mobile)"}
+            </p>
           </div>
-          <p className="mt-3 text-center font-mono text-[11px] text-zinc-500">
-            {hasRealMobileScreenshot
-              ? "Comparando captura Mobile real (390px) vs. Redesign Mobile · role dentro do smartphone"
-              : "Sem captura mobile nativa nesta análise · exibindo Original (Desktop) vs. Redesign (Mobile)"}
-          </p>
-        </div>
-      ) : isSideBySide ? (
+        )
+      ) : isDesktopSideBySide ? (
         /* Modo Lado a Lado Desktop (scroll independente para Original e Redesign) */
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 shadow-xl shadow-black/40">

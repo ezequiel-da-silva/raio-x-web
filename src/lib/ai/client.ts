@@ -485,6 +485,7 @@ export async function analyzeStructuralWithGemini(
 ): Promise<StructuralAnalysisResponse> {
   const userPrompt = buildUserPrompt({
     ...input,
+    pageAssets: undefined,
     hasFullPageScreenshot: true,
     pageSectionCount: input.pageSections?.length ?? 0,
   });
@@ -543,6 +544,7 @@ export async function generateRedesignHtmlWithGemini(
     hasFullPageScreenshot: true,
     pageSectionCount: 0,
     structuralResult: input.structuralResult,
+    pageAssets: input.pageAssets,
   });
 
   // Envia apenas 1 imagem (fullPageScreenshot ou fallback screenshotBase64) para evitar sobrecarga multimodal
@@ -572,11 +574,15 @@ export async function generateRedesignHtmlWithGemini(
 
   const htmlTailwind = stripHtmlCodeFences(text);
   const hasFooter = /<footer[\s>]/i.test(htmlTailwind);
+  const extractedImagesCount =
+    input.pageAssets?.sections.reduce((acc, s) => acc + s.images.length, 0) ?? 0;
   console.log("[Gemini:redesign_html]", {
     model: modelUsed,
     durationSec: Number((durationMs / 1000).toFixed(1)),
     htmlLength: htmlTailwind.length,
     hasFooter,
+    hasLogoAsset: Boolean(input.pageAssets?.logoUrl),
+    extractedImagesCount,
     finishReason,
   });
 

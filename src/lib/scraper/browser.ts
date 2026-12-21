@@ -31,6 +31,36 @@ export interface DomNodeSummary {
 
 export type AnalysisMode = "fold" | "full";
 
+export interface ExtractedImage {
+  url: string;
+  alt: string;
+  width: number;
+  height: number;
+}
+
+export interface ExtractedSection {
+  index: number;
+  tag: string;
+  labelHint: string;
+  topPct: number;
+  heightPct: number;
+  images: ExtractedImage[];
+}
+
+export interface PageAssets {
+  logoUrl: string | null;
+  logoAlt: string | null;
+  sections: ExtractedSection[];
+  captureHeight: number;
+}
+
+export interface CaptureInfo {
+  isPartialCapture: boolean;
+  capturedPct: number;
+  capturedHeight: number;
+  totalHeight: number;
+}
+
 export interface ScrapeWarning {
   code: "BOT_OR_LOGIN_WALL";
   message: string;
@@ -44,6 +74,8 @@ export interface ScrapeResult {
   fullPageScreenshotBase64?: string;
   pageSections?: string[];
   mobileScreenshotBase64?: string;
+  assets?: PageAssets;
+  captureInfo?: CaptureInfo;
   domTree: DomNodeSummary[];
   loadedFonts: string[];
   cleanupStats: CleanupStats;
@@ -382,6 +414,8 @@ export async function scrapePage(
     let fullPageScreenshotBase64: string | undefined;
     let pageSections: string[] | undefined;
     let mobileScreenshotBase64: string | undefined;
+    let captureHeight = VIEWPORT.height;
+    let captureInfo: CaptureInfo | undefined;
 
     if (mode === "full") {
       const maxFullHeight = 6000;
@@ -443,6 +477,18 @@ export async function scrapePage(
         VIEWPORT.height,
         Math.min(finalHeight, maxFullHeight)
       );
+      captureHeight = clipHeight;
+      const isPartialCapture = finalHeight > clipHeight + 40;
+      const capturedPct = Math.min(
+        100,
+        Math.max(1, Math.round((clipHeight / Math.max(1, finalHeight)) * 100))
+      );
+      captureInfo = {
+        isPartialCapture,
+        capturedPct,
+        capturedHeight: clipHeight,
+        totalHeight: finalHeight,
+      };
 
       const fullBuffer = await page.screenshot({
         type: "jpeg",
@@ -643,6 +689,272 @@ export async function scrapePage(
     { maxNodes: maxNodesLimit, maxHeightScan: maxHeightScanLimit }
     );
 
+    // 3a. Extração de ativos reais da página (logo principal, seções reais com topPct/heightPct e até 4 imagens por seção)
+    const assets: PageAssets = await page.evaluate(
+      ({ targetCaptureHeight }) => {
+        const scrollY = window.scrollY || 0;
+        const safeCaptureHeight = Math.max(1, targetCaptureHeight);
+
+        const isVisibleEl = (el: Element): boolean => {
+          const style = window.getComputedStyle(el);
+          if (
+            style.display === "none" ||
+            style.visibility === "hidden" ||
+            Number.parseFloat(style.opacity) < 0.05
+          ) {
+            return false;
+          }
+          const rect = el.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        };
+
+        const resolveImageUrl = (rawSrc: string | null | undefined): string | null => {
+          if (!rawSrc) return null;
+          const trimmed = rawSrc.trim();
+          if (!trimmed || trimmed.startsWith("blob:") || trimmed.startsWith("javascript:")) {
+            return null;
+          }
+          if (trimmed.startsWith("data:")) {
+            // Rejeita data URIs gigantes (> 4KB) ou pixels transparentes em base64
+            if (trimmed.length > 4096) return null;
+            return null;
+          }
+          try {
+            const abs = new URL(trimmed, window.location.href).toString();
+            if (!abs.startsWith("http://") && !abs.startsWith("https://")) {
+              return null;
+            }
+            return abs;
+          } catch {
+            return null;
+          }
+        };
+
+        // 1) Extração da logoUrl principal no <header>/<nav> (primeiro <img> ou <svg> válido)
+        let logoUrl: string | null = null;
+        let logoAlt: string | null = null;
+
+        const headerRoots: Element[] = [];
+        const headerEl = document.querySelector("header");
+        const navEl = document.querySelector("nav");
+        if (headerEl) headerRoots.push(headerEl);
+        if (navEl && (!headerEl || !headerEl.contains(navEl))) headerRoots.push(navEl);
+        if (headerRoots.length === 0 && document.body) {
+          headerRoots.push(document.body);
+        }
+
+        const isInTopBand = (rect: DOMRect) => rect.top + scrollY <= 180;
+
+        // 1a) Prioriza <img> em <header>/<nav>
+        for (const root of headerRoots) {
+          const imgs = Array.from(root.querySelectorAll("img"));
+          const candidates = imgs.filter((img) => {
+            if (!isVisibleEl(img)) return false;
+            const rect = img.getBoundingClientRect();
+            if (root === document.body && !isInTopBand(rect)) return false;
+            if (rect.width < 20 || rect.height < 12) return false;
+            if (rect.width > 420 || rect.height > 140) return false;
+            if (img.naturalWidth === 1 && img.naturalHeight === 1) return false;
+            return true;
+          });
+
+          // Prefere imagens cujo alt/class/id/src sugira logo/brand
+          candidates.sort((a, b) => {
+            const score = (el: HTMLImageElement) => {
+              const hint = `${el.alt} ${el.className} ${el.id} ${el.currentSrc || el.src}`.toLowerCase();
+              let s = 0;
+              if (hint.includes("logo") || hint.includes("brand")) s += 10;
+              if (el.closest("a")) s += 3;
+              return s;
+            };
+            return score(b) - score(a);
+          });
+
+          for (const img of candidates) {
+            const raw = img.currentSrc || img.getAttribute("src") || "";
+            if (raw.startsWith("data:") && raw.length <= 8192) {
+              logoUrl = raw;
+              logoAlt = (img.alt || document.title || "Logo").trim().slice(0, 80);
+              break;
+            }
+            const resolved = resolveImageUrl(raw);
+            if (resolved) {
+              logoUrl = resolved;
+              logoAlt = (img.alt || document.title || "Logo").trim().slice(0, 80);
+              break;
+            }
+          }
+          if (logoUrl) break;
+        }
+
+        // 1b) Fallback: primeiro <svg> compacto de marca no <header>/<nav> serializado como data URI seguro
+        if (!logoUrl) {
+          for (const root of headerRoots) {
+            const svgs = Array.from(root.querySelectorAll("a svg, svg"));
+            for (const svg of svgs) {
+              if (!isVisibleEl(svg)) continue;
+              const rect = svg.getBoundingClientRect();
+              if (root === document.body && !isInTopBand(rect)) continue;
+              if (rect.width < 24 || rect.height < 12) continue;
+              if (rect.width > 340 || rect.height > 96) continue;
+              // Evita ícones quadrados pequenos de menu/lupa (ex.: 24x24) quando há texto de marca
+              const isSmallSquareIcon = rect.width <= 28 && rect.height <= 28;
+              const hint = `${svg.getAttribute("aria-label") || ""} ${svg.getAttribute("class") || ""} ${svg.closest("a")?.getAttribute("aria-label") || ""}`.toLowerCase();
+              if (isSmallSquareIcon && !hint.includes("logo") && !hint.includes("home")) {
+                continue;
+              }
+              const clone = svg.cloneNode(true) as SVGSVGElement;
+              if (!clone.getAttribute("xmlns")) {
+                clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+              }
+              if (!clone.getAttribute("viewBox")) {
+                clone.setAttribute(
+                  "viewBox",
+                  `0 0 ${Math.round(rect.width)} ${Math.round(rect.height)}`
+                );
+              }
+              const serialized = clone.outerHTML.replace(/\s+/g, " ").trim();
+              if (serialized.length > 0 && serialized.length <= 6144) {
+                logoUrl = `data:image/svg+xml;utf8,${encodeURIComponent(serialized)}`;
+                logoAlt = (
+                  svg.getAttribute("aria-label") ||
+                  svg.closest("a")?.getAttribute("aria-label") ||
+                  document.title ||
+                  "Logo"
+                )
+                  .trim()
+                  .slice(0, 80);
+                break;
+              }
+            }
+            if (logoUrl) break;
+          }
+        }
+
+        // 2) Coleta das seções reais do DOM (header, main > section, footer + fallback)
+        const rawCandidates: HTMLElement[] = [];
+        const addUnique = (els: NodeListOf<HTMLElement> | HTMLElement[]) => {
+          for (const el of Array.from(els)) {
+            if (!rawCandidates.includes(el)) rawCandidates.push(el);
+          }
+        };
+
+        const headerNode = document.querySelector<HTMLElement>("header");
+        if (headerNode) addUnique([headerNode]);
+
+        const mainSections = document.querySelectorAll<HTMLElement>("main > section");
+        if (mainSections.length > 0) {
+          addUnique(mainSections);
+        } else {
+          const fallbackSections = document.querySelectorAll<HTMLElement>(
+            'body > section, [role="main"] > section, main > article, main > div'
+          );
+          addUnique(fallbackSections);
+        }
+
+        const footerNode = document.querySelector<HTMLElement>("footer");
+        if (footerNode) addUnique([footerNode]);
+
+        // Filtra visíveis dentro da altura capturada, com altura mínima de 40px, sem aninhamento duplicado
+        const visibleCandidates = rawCandidates
+          .filter((el) => {
+            if (!isVisibleEl(el)) return false;
+            const rect = el.getBoundingClientRect();
+            const docTop = rect.top + scrollY;
+            if (rect.height < 40 || rect.width < 200) return false;
+            if (docTop >= safeCaptureHeight) return false;
+            return true;
+          })
+          .filter((el, _, arr) => {
+            // Remove elementos contidos dentro de outro candidato já selecionado
+            return !arr.some((other) => other !== el && other.contains(el));
+          });
+
+        visibleCandidates.sort((a, b) => {
+          const aTop = a.getBoundingClientRect().top + scrollY;
+          const bTop = b.getBoundingClientRect().top + scrollY;
+          return aTop - bTop;
+        });
+
+        const extractImagesFromSection = (sectionEl: HTMLElement): ExtractedImage[] => {
+          const seen = new Set<string>();
+          const imgs: ExtractedImage[] = [];
+          const imgNodes = sectionEl.querySelectorAll("img");
+
+          for (const img of Array.from(imgNodes)) {
+            if (!isVisibleEl(img)) continue;
+            const rect = img.getBoundingClientRect();
+            // Filtra pixels 1x1 e ícones minúsculos (< 32px)
+            if (rect.width < 32 || rect.height < 32) continue;
+            if (
+              (img.naturalWidth > 0 && img.naturalWidth <= 1) ||
+              (img.naturalHeight > 0 && img.naturalHeight <= 1)
+            ) {
+              continue;
+            }
+            const resolvedUrl = resolveImageUrl(
+              img.currentSrc || img.getAttribute("src") || img.getAttribute("data-src")
+            );
+            if (!resolvedUrl || seen.has(resolvedUrl)) continue;
+            seen.add(resolvedUrl);
+
+            imgs.push({
+              url: resolvedUrl,
+              alt: (img.alt || img.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 100),
+              width: Math.round(rect.width),
+              height: Math.round(rect.height),
+            });
+          }
+
+          // Prioriza imagens maiores/mais relevantes e limita a 4 por seção
+          imgs.sort((a, b) => b.width * b.height - a.width * a.height);
+          return imgs.slice(0, 4);
+        };
+
+        const sections: ExtractedSection[] = visibleCandidates.slice(0, 14).map((el, idx) => {
+          const rect = el.getBoundingClientRect();
+          const docTop = Math.max(0, rect.top + scrollY);
+          const visibleBottom = Math.min(safeCaptureHeight, docTop + rect.height);
+          const clampedHeight = Math.max(0, visibleBottom - docTop);
+
+          const topPct = Number(
+            Math.max(0, Math.min(100, (docTop / safeCaptureHeight) * 100)).toFixed(2)
+          );
+          const heightPct = Number(
+            Math.max(0, Math.min(100 - topPct, (clampedHeight / safeCaptureHeight) * 100)).toFixed(2)
+          );
+
+          const headingEl = el.querySelector("h1, h2, h3");
+          const headingText = (
+            headingEl?.textContent ||
+            el.getAttribute("aria-label") ||
+            el.id ||
+            el.tagName.toLowerCase()
+          )
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 80);
+
+          return {
+            index: idx,
+            tag: el.tagName.toLowerCase(),
+            labelHint: headingText || el.tagName.toLowerCase(),
+            topPct,
+            heightPct,
+            images: extractImagesFromSection(el),
+          };
+        });
+
+        return {
+          logoUrl,
+          logoAlt,
+          sections,
+          captureHeight: safeCaptureHeight,
+        };
+      },
+      { targetCaptureHeight: captureHeight }
+    );
+
     // 3b. No modo "full", captura screenshot Mobile real (390×844, altura até 3000px) para o comparador Mobile
     if (mode === "full") {
       try {
@@ -692,6 +1004,8 @@ export async function scrapePage(
       fullPageScreenshotBase64,
       pageSections,
       mobileScreenshotBase64,
+      assets,
+      captureInfo,
       domTree,
       loadedFonts,
       cleanupStats: {

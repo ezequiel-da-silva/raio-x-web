@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Check, Copy, Palette, Type, Gauge, Code2 } from "lucide-react";
+import { Check, Copy, Palette, Type, Gauge, Code2, ListChecks, Wrench } from "lucide-react";
 import type { AnalysisResult } from "@/lib/ai/schema";
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
 import {
@@ -115,6 +115,53 @@ export function VisualDnaTab({
             <p className="text-sm leading-relaxed text-zinc-300">
               {visualDna.consistency_summary}
             </p>
+
+            {((visualDna.score_reasons && visualDna.score_reasons.length > 0) ||
+              (visualDna.improvement_actions &&
+                visualDna.improvement_actions.length > 0)) && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                {visualDna.score_reasons && visualDna.score_reasons.length > 0 && (
+                  <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5 space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                      <ListChecks className="h-3.5 w-3.5 text-indigo-400" />
+                      Por que essa nota?
+                    </div>
+                    <ul className="space-y-1.5">
+                      {visualDna.score_reasons.map((reason, idx) => (
+                        <li
+                          key={idx}
+                          className="flex items-start gap-2 text-xs leading-relaxed text-zinc-300"
+                        >
+                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400" />
+                          <span>{reason}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {visualDna.improvement_actions &&
+                  visualDna.improvement_actions.length > 0 && (
+                    <div className="rounded-xl border border-emerald-500/20 bg-emerald-950/15 p-3.5 space-y-2">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-200">
+                        <Wrench className="h-3.5 w-3.5 text-emerald-400" />
+                        Como elevar a consistência
+                      </div>
+                      <ul className="space-y-1.5">
+                        {visualDna.improvement_actions.map((action, idx) => (
+                          <li
+                            key={idx}
+                            className="flex items-start gap-2 text-xs leading-relaxed text-zinc-200"
+                          >
+                            <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
+                            <span>{action}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+              </div>
+            )}
           </div>
         ) : (
           <div className="mt-4 h-16 animate-pulse rounded-xl bg-zinc-800/60" />
