@@ -103,6 +103,7 @@ export function runDeterministicAnalysis(
   const buckets: ColorBucket[] = [];
   const fontCounts = new Map<string, number>();
   const fontSizeCounts = new Map<string, number>();
+  const headingFontSizes = new Set<string>();
   const radiusCounts = new Map<string, number>();
 
   for (const loaded of scrape.loadedFonts) {
@@ -171,7 +172,15 @@ export function runDeterministicAnalysis(
 
     const fs = node.computedStyle.fontSize?.trim();
     if (fs && fs !== "0px") {
-      fontSizeCounts.set(fs, (fontSizeCounts.get(fs) ?? 0) + 1);
+      const px = Number.parseFloat(fs);
+      if (Number.isFinite(px) && px >= 10) {
+        const normalizedFs = `${Math.round(px)}px`;
+        if (node.tag === "h1" || node.tag === "h2" || node.tag === "h3") {
+          headingFontSizes.add(normalizedFs);
+        } else if (px >= 11) {
+          fontSizeCounts.set(normalizedFs, (fontSizeCounts.get(normalizedFs) ?? 0) + 1);
+        }
+      }
     }
 
     const rawBr = node.computedStyle.borderRadius?.trim();
@@ -217,9 +226,16 @@ export function runDeterministicAnalysis(
     .map(([name]) => name)
     .slice(0, 6);
 
-  const fontSizes = Array.from(fontSizeCounts.entries())
+  const topBodySizes = Array.from(fontSizeCounts.entries())
     .sort((a, b) => b[1] - a[1])
     .map(([size]) => size)
+    .slice(0, 4);
+
+  const topHeadingSizes = Array.from(headingFontSizes)
+    .sort((a, b) => Number.parseFloat(b) - Number.parseFloat(a))
+    .slice(0, 3);
+
+  const fontSizes = Array.from(new Set([...topHeadingSizes, ...topBodySizes]))
     .slice(0, 6)
     .sort((a, b) => Number.parseFloat(a) - Number.parseFloat(b));
 

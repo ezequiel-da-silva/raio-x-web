@@ -91,7 +91,7 @@ export const ConsolidatedBlueprintSchema = z.object({
   }),
   wireframe_architecture: z.array(BlueprintWireframeBlockSchema).min(3),
   execution_checklist: z.array(z.string().min(1)).min(3),
-  markdown_export: z.string().min(1),
+  markdown_export: z.string().optional(),
 });
 
 export type AnalysisResult = z.infer<typeof AnalysisResultSchema>;

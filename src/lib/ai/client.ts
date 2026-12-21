@@ -290,7 +290,8 @@ async function runGeminiChain({
     const hasNextModel = modelIdx < modelChain.length - 1;
     const timing = getModelTimingConfig(modelName);
     const effectiveTimeoutMs = timeoutMs ?? timing.timeoutMs;
-    const maxAttempts = timing.maxAttempts;
+    // No último modelo da cadeia, concedemos 1 tentativa extra com backoff+jitter para absorver picos 503
+    const maxAttempts = !hasNextModel ? timing.maxAttempts + 1 : timing.maxAttempts;
     let useThinkingBudgetZero = true;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -338,7 +339,10 @@ async function runGeminiChain({
           meta.reason === "timeout";
 
         if (isTransient503 && attempt < maxAttempts) {
-          await new Promise((resolve) => setTimeout(resolve, timing.retryDelayMs));
+          const backoffMs =
+            timing.retryDelayMs * Math.pow(2, attempt - 1) +
+            Math.floor(Math.random() * 400);
+          await new Promise((resolve) => setTimeout(resolve, backoffMs));
           continue;
         }
 

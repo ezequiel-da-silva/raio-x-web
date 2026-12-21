@@ -197,6 +197,8 @@ REGRAS CRÍTICAS:
   5. <section> CTA Final + <footer> completo com colunas de links
 - Use 100% do MESMO IDIOMA da página original analisada em todos os textos, menus, CTAs e rodapé.
 - Use classes responsivas Tailwind (sm:, md:, lg:) para ficar excelente em Desktop (1440px) e Mobile (390px) sem overflow horizontal.
+- HEADER MOBILE (< 640px): mantenha o <header> em UMA única linha compacta (h-16, flex items-center justify-between gap-2). Use "hidden md:flex" nos links de navegação e no botão secundário, mantendo no mobile apenas o logotipo + 1 CTA curto (whitespace-nowrap, px-3 py-1.5 text-xs sm:text-sm) ou ícone de menu — NUNCA quebre o header em 2 linhas nem deixe botões cortados em 390px.
+- FOOTER OBRIGATÓRIO: finalize SEMPRE com um <footer> compacto e estruturado (marca, colunas de links em grid-cols-2 md:grid-cols-4 e linha de copyright no mesmo idioma), mesmo quando a página tiver 5 ou mais seções.
 - Em qualquer barra de anúncio superior, navbar ou faixa de badges, use "flex-wrap justify-center gap-x-3 gap-y-1 text-center" em telas pequenas.
 - Preserve a marca, o nicho e o esquema claro/escuro (background/surface coerente) do site original, com espaçamento vertical realista (py-16/py-20).
 - MANTENHA O HTML CONCISO E LIMPO (~120 a 190 linhas): evite SVGs inline gigantes, ícones verbosos ou comentários HTML desnecessários. Use cards/badges/gradientes Tailwind limpos e SVGs mínimos (1–2 paths).
@@ -274,7 +276,7 @@ Diretrizes:
 3. recommended_typography: defina heading_font, body_font, mono_font e radius_tokens (ex: ["--radius-sm: 6px", "--radius-md: 12px", "--radius-lg: 20px", "--radius-full: 9999px"]) coerentes com as referências.
 4. wireframe_architecture: proponha de 5 a 7 seções verticais consolidadas em ordem (do Header/Hero ao Footer), indicando em inspired_by se cada seção foi inspirada em "A", "B" ou "A+B", seu purpose claro e 2 a 4 key_elements objetivos.
 5. execution_checklist: liste de 5 a 8 diretrizes práticas de UX/UI e microcopy indicando claramente o que ADOTAR e o que EVITAR com base nos quick_wins e scores de A e B.
-6. markdown_export: versão completa, limpa e bem formatada em Markdown (títulos #, tabelas/listas, tokens de cor/tipografia, arquitetura do wireframe e checklist), pronta para colar no Notion, Figma ou usar como prompt de implementação no Cursor.`;
+6. NÃO preencha markdown_export (ele é montado deterministicamente na interface para economizar tokens e garantir formatação limpa).`;
 
 export function buildBlueprintUserPrompt(
   analysisA: BlueprintAnalysisRef,

@@ -185,7 +185,7 @@ export function HistoryDrawer({
         </div>
 
         {/* Lista de análises */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        <div className="flex-1 overflow-y-auto p-4 pb-8 space-y-3">
           {filteredAnalyses.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 py-12 px-4 text-center">
               <History className="h-8 w-8 text-zinc-600 mb-2" />

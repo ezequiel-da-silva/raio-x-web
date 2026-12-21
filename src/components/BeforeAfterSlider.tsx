@@ -204,20 +204,31 @@ export function BeforeAfterSlider({
           deviceView === "mobile" ? "px-3 py-1.5" : "px-3.5 py-2"
         }`}
       >
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-950 font-medium text-zinc-100 ${
-            deviceView === "mobile" ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-0.5 text-xs"
-          }`}
-        >
-          <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
-          {leftBadgeLabel}
-        </span>
+        <div className="flex w-full items-center justify-between gap-2 md:contents">
+          <span
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-950 font-medium text-zinc-100 md:order-1 ${
+              deviceView === "mobile" ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-0.5 text-xs"
+            }`}
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
+            {leftBadgeLabel}
+          </span>
 
-        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border border-indigo-500/35 bg-indigo-950/70 font-medium text-indigo-200 md:order-3 ${
+              deviceView === "mobile" ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-0.5 text-xs"
+            }`}
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" />
+            {rightBadgeLabel}
+          </span>
+        </div>
+
+        <div className="flex w-full items-center justify-between gap-2 md:order-2 md:w-auto md:justify-center">
           <div
             role="group"
             aria-label="Alternar visualização Desktop ou Mobile"
-            className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]"
+            className="inline-flex shrink-0 rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]"
           >
             <button
               type="button"
@@ -246,22 +257,13 @@ export function BeforeAfterSlider({
           </div>
 
           <span
-            className={`font-mono text-zinc-400 ${
+            className={`shrink-0 font-mono text-zinc-400 ${
               deviceView === "mobile" ? "text-[10px]" : "text-[11px]"
             }`}
           >
             Original {Math.round(position)}% · Redesign {Math.round(100 - position)}%
           </span>
         </div>
-
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full border border-indigo-500/35 bg-indigo-950/70 font-medium text-indigo-200 ${
-            deviceView === "mobile" ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-0.5 text-xs"
-          }`}
-        >
-          <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" />
-          {rightBadgeLabel}
-        </span>
       </div>
 
       {deviceView === "desktop" && isScrollMode && (

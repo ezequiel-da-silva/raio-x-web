@@ -42,6 +42,12 @@ const PALETTE_KEYS: { key: keyof AnalysisResult["visual_dna"]["palette"]; label:
   { key: "accent", label: "Accent" },
 ];
 
+const MODE_LABELS: Record<SavedAnalysis["mode"], string> = {
+  full: "Completa",
+  fold: "Rápida",
+  upload: "Print",
+};
+
 const HEIGHT_BADGE: Record<"sm" | "md" | "lg", string> = {
   sm: "SM",
   md: "MD",
@@ -51,6 +57,63 @@ const HEIGHT_BADGE: Record<"sm" | "md" | "lg", string> = {
 function getAvgUx(a: SavedAnalysis): number {
   const s = a.result.ux_audit.scores;
   return Math.round((s.hierarchy + s.contrast + s.clarity) / 3);
+}
+
+function buildBlueprintMarkdown(
+  bp: ConsolidatedBlueprint,
+  refA: SavedAnalysis,
+  refB: SavedAnalysis
+): string {
+  const lines: string[] = [
+    `# Blueprint Consolidado (A + B)`,
+    ``,
+    `- **Referência A:** ${refA.title || refA.url} (${refA.url})`,
+    `- **Referência B:** ${refB.title || refB.url} (${refB.url})`,
+    ``,
+    `## 1. Veredito Comparativo (A vs. B)`,
+    ``,
+    bp.summary_verdict.trim(),
+    ``,
+    `## 2. Paleta de Cores Recomendada`,
+    ``,
+    `| Token | Hex |`,
+    `| --- | --- |`,
+    `| Primary | \`${normalizeHex(bp.recommended_palette.primary)}\` |`,
+    `| Secondary | \`${normalizeHex(bp.recommended_palette.secondary)}\` |`,
+    `| Surface | \`${normalizeHex(bp.recommended_palette.surface)}\` |`,
+    `| Text | \`${normalizeHex(bp.recommended_palette.text)}\` |`,
+    `| Accent | \`${normalizeHex(bp.recommended_palette.accent)}\` |`,
+    ``,
+    `**Justificativa:** ${bp.recommended_palette.rationale.trim()}`,
+    ``,
+    `## 3. Tipografia & Border Radius`,
+    ``,
+    `- **Headings:** \`${bp.recommended_typography.heading_font}\``,
+    `- **Body:** \`${bp.recommended_typography.body_font}\``,
+    `- **Mono:** \`${bp.recommended_typography.mono_font}\``,
+    `- **Radius Tokens:** ${bp.recommended_typography.radius_tokens.map((t) => `\`${t}\``).join(", ")}`,
+    ``,
+    `## 4. Arquitetura de Wireframe Consolidada`,
+    ``,
+  ];
+
+  bp.wireframe_architecture.forEach((block, idx) => {
+    lines.push(
+      `### ${idx + 1}. ${block.section_name} *(Inspirado em ${block.inspired_by})*`
+    );
+    lines.push(block.purpose.trim());
+    lines.push(
+      ...block.key_elements.map((el) => `- ${el.trim()}`)
+    );
+    lines.push(``);
+  });
+
+  lines.push(`## 5. Checklist de Execução & Microcopy`, ``);
+  bp.execution_checklist.forEach((item) => {
+    lines.push(`- [ ] ${item.trim()}`);
+  });
+
+  return lines.join("\n").trim() + "\n";
 }
 
 export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) {
@@ -129,9 +192,10 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
   };
 
   const handleCopyMarkdown = async () => {
-    if (!blueprint?.markdown_export) return;
+    if (!blueprint) return;
     try {
-      await navigator.clipboard.writeText(blueprint.markdown_export);
+      const markdown = buildBlueprintMarkdown(blueprint, left, right);
+      await navigator.clipboard.writeText(markdown);
       setCopiedMarkdown(true);
       setTimeout(() => setCopiedMarkdown(false), 2000);
     } catch {
@@ -261,9 +325,14 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
                   {slot}
                 </span>
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-white">
-                    {item.title || item.url}
-                  </p>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <p className="truncate text-sm font-semibold text-white">
+                      {item.title || item.url}
+                    </p>
+                    <span className="shrink-0 rounded-md border border-zinc-700 bg-zinc-800/80 px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
+                      {MODE_LABELS[item.mode]}
+                    </span>
+                  </div>
                   {item.url.startsWith("http") ? (
                     <a
                       href={item.url}
