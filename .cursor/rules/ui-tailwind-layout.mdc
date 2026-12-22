@@ -1,0 +1,12 @@
+---
+description: Padrões de UI, Tailwind v4, sticky layout e renderização segura no Raio-X Web
+globs: src/components/**/*.tsx,src/app/page.tsx
+alwaysApply: false
+---
+
+# UI e Layout Tailwind v4 (Raio-X Web)
+
+- **Position sticky**: nunca aplique `overflow-hidden` em containers ancestrais de colunas `position: sticky` (ex.: coluna esquerda do `WireframeTab`).
+- Mantenha a paleta dark consistente do projeto (`zinc-950`, `zinc-900`, bordas `zinc-800`, destaque `indigo-500`/`indigo-400`, sucesso `emerald-400`, alerta `amber-400`).
+- Em `<img>` externas renderizadas no Redesign HTML, garanta `onerror="this.style.display='none'"` (ou fallback limpo) para evitar ícones de imagem quebrada por hotlink bloqueado.
+- Em `WireframeTab`, preserve `resolveBlockBands` com coordenadas reais do DOM (`domSections`) e use o cálculo por peso (`sm`/`md`/`lg`) apenas como fallback para uploads manuais de print.

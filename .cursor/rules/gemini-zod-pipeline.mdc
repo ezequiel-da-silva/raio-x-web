@@ -1,0 +1,13 @@
+---
+description: Padrões de integração Gemini (@google/genai), Zod v4 e retrocompatibilidade de schema
+globs: src/lib/ai/**/*.ts,src/app/api/**/*.ts
+alwaysApply: false
+---
+
+# Pipeline Gemini + Zod v4 (Raio-X Web)
+
+- Use `@google/genai` com `responseJsonSchema: z.toJSONSchema(Schema)` (Zod v4) e `thinkingConfig: { thinkingBudget: 0 }`.
+- Preserve a cadeia de fallback (`gemini-3.5-flash-lite` → `gemini-3.8-flash`), circuit breaker de 2 min em `503`/`429` e timeouts por label (`structural`: 28s, `redesign_html`: 35s, demais: 20s no `flash-lite`).
+- **Retrocompatibilidade obrigatória**: qualquer novo campo em `AnalysisResultSchema` ou `StructuralAnalysisSchema` deve ser `.optional()` para não quebrar análises já salvas no IndexedDB (`raiox_web_db`).
+- No Redesign HTML, injete `PageAssets` (`logoUrl` e imagens reais por seção) e proíba URLs externas inventadas; exija `onerror="this.style.display='none'"` em `<img>`.
+- Nunca imprima, exponha ou commite `.env.local` (`GEMINI_API_KEY`).

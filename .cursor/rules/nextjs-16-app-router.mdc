@@ -1,0 +1,13 @@
+---
+description: Convenções de Next.js 16 App Router, cacheComponents e Playwright no Raio-X Web
+globs: src/app/**/*.ts,src/app/**/*.tsx,next.config.ts
+alwaysApply: false
+---
+
+# Next.js 16 App Router (Raio-X Web)
+
+- `cacheComponents: true` está ativo em `next.config.ts`: **nunca** exporte `runtime` ou `dynamic` em Route Handlers (`src/app/api/**/route.ts`).
+- Mantenha `serverExternalPackages: ["playwright"]` em `next.config.ts` para evitar bundling do Chromium/Playwright.
+- Consulte `node_modules/next/dist/docs/` antes de usar ou alterar APIs específicas do Next.js 16.
+- Mantenha respostas SSE com headers `Content-Type: text/event-stream; charset=utf-8`, `Cache-Control: no-cache, no-transform` e `X-Accel-Buffering: no`.
+- Valide sempre com `npm run build` após alterações em rotas ou páginas.
