@@ -14,6 +14,7 @@ export const WireframeBlockSchema = z.object({
   label: z.string().min(1),
   purpose: z.string().min(1),
   relative_height: RelativeHeightSchema,
+  dom_section_index: z.number().int().nullable().optional(),
 });
 
 export const MicrocopySuggestionSchema = z.object({
@@ -27,7 +28,7 @@ export const MicrocopySuggestionSchema = z.object({
 
 export const ScoreDetailSchema = z.object({
   reason: z.string().min(1),
-  action: z.string().min(1),
+  action: z.string().optional(),
 });
 
 export const AnalysisResultSchema = z.object({
@@ -66,7 +67,7 @@ export const AnalysisResultSchema = z.object({
       })
       .optional(),
     quick_wins: z.array(z.string().min(1)).max(3),
-    microcopy_suggestions: z.array(MicrocopySuggestionSchema).max(3),
+    microcopy_suggestions: z.array(MicrocopySuggestionSchema).max(5),
   }),
   redesign_hero: z.object({
     html_tailwind: z.string().min(1),

@@ -874,6 +874,7 @@ export default function HomePage() {
                   fullPageScreenshotBase64={screenshotData?.fullPageScreenshot}
                   screenshotMimeType={screenshotData?.mimeType}
                   domSections={screenshotData?.assets?.sections}
+                  captureInfo={screenshotData?.captureInfo}
                   initialFocusedIndex={focusedWireframeIndex}
                   onConsumeFocus={handleConsumeWireframeFocus}
                   isAiLoading={isLoading}

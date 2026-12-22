@@ -21,7 +21,8 @@ O endpoint `POST /api/analyze` (`src/app/api/analyze/route.ts`) recebe `{ url, m
   - Extrai `assets: PageAssets` (`logoUrl`, seções reais do DOM com `topPct`/`heightPct` e até 4 imagens relevantes por seção) e `captureInfo: CaptureInfo` (`isPartialCapture`, `capturedPct`).
 - **Gemini (`src/lib/ai/client.ts`, `prompt.ts`, `schema.ts`)**:
   - Modo `fold`: chamada única (`analyzeWithGemini`).
-  - Modo `full`: pipeline sequencial — Chamada 1 estrutural JSON (`maxOutputTokens: 3072`) + Chamada 2 HTML puro com 1 imagem + `PageAssets` (`maxOutputTokens: 6144`).
+  - Modo `full`: pipeline sequencial — Chamada 1 estrutural JSON (`maxOutputTokens: 4096`) + Chamada 2 HTML puro com 1 imagem + `PageAssets` (`maxOutputTokens: 8192`).
+  - Pós-processamento em `src/lib/ai/postprocess.ts`: logo por placeholder, reparo de HTML cortado (resultado reparado não vai para o cache), validação de `dom_section_index`, tokens ancorados no DOM e filtro de ações vazias.
   - Cadeia de fallback com circuit breaker de 2 min em 503/429 (`gemini-3.5-flash-lite` → `gemini-3.8-flash`).
 
 ## 3. Caches em Memória (`src/app/api/analyze/route.ts`)

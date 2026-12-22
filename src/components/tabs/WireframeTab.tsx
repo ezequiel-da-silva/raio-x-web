@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LayoutTemplate, Layers, Columns2, Rows3, X } from "lucide-react";
 import type { AnalysisResult, WireframeBlock } from "@/lib/ai/schema";
-import type { ExtractedSection } from "@/lib/scraper/browser";
+import type { CaptureInfo, ExtractedSection } from "@/lib/scraper/browser";
 
 interface WireframeTabProps {
   blocks?: AnalysisResult["wireframe_blocks"];
@@ -12,6 +12,7 @@ interface WireframeTabProps {
   fullPageScreenshotBase64?: string | null;
   screenshotMimeType?: string;
   domSections?: ExtractedSection[];
+  captureInfo?: CaptureInfo;
   initialFocusedIndex?: number | null;
   onConsumeFocus?: () => void;
   isAiLoading?: boolean;
@@ -88,34 +89,83 @@ function isFooterBlock(block: WireframeBlock): boolean {
   return lower.includes("footer") || lower.includes("rodap");
 }
 
+interface ResolvedBands {
+  /** null = bloco fora da área capturada (sem pin). */
+  bands: Array<BlockBand | null>;
+  usesRealCoords: boolean;
+}
+
 function resolveBlockBands(
   blocks: WireframeBlock[],
-  domSections?: ExtractedSection[]
-): { bands: BlockBand[]; usesRealCoords: boolean } {
-  if (blocks.length === 0) {
-    return { bands: [], usesRealCoords: false };
-  }
-
-  const validSections = (domSections ?? [])
+  domSections: ExtractedSection[] | undefined,
+  isPartialCapture: boolean
+): ResolvedBands {
+  const sections = (domSections ?? [])
     .filter((s) => s.heightPct > 0)
     .sort((a, b) => a.topPct - b.topPct);
 
-  // Fallback por peso SM/MD/LG apenas quando não houver coordenadas DOM reais (ex.: upload de print)
-  if (validSections.length === 0) {
+  // Upload de print: sem DOM, distribui por peso SM/MD/LG
+  if (blocks.length === 0 || sections.length === 0) {
     return { bands: computeBlockBands(blocks), usesRealCoords: false };
   }
 
-  // Mapeamento 1:1 direto quando a quantidade de blocos e seções DOM coincide
-  if (blocks.length === validSections.length) {
-    return {
-      bands: validSections.map((s) => ({
-        topPct: s.topPct,
-        heightPct: s.heightPct,
-      })),
-      usesRealCoords: true,
-    };
+  const assigned = blocks.map((block) =>
+    sections.find((s) => s.index === block.dom_section_index)
+  );
+  const lastAssigned = assigned.reduce((last, s, i) => (s ? i : last), -1);
+  const hasCapturedFooter = sections.some((s) => s.tag === "footer");
+
+  const isOutside = blocks.map(
+    (block, i) =>
+      isPartialCapture &&
+      ((isFooterBlock(block) && !hasCapturedFooter) ||
+        (lastAssigned >= 0 && i > lastAssigned))
+  );
+  const insideIndexes = blocks.map((_, i) => i).filter((i) => !isOutside[i]);
+  const bands: Array<BlockBand | null> = blocks.map(() => null);
+
+  // Análises antigas do histórico, sem dom_section_index
+  if (lastAssigned < 0) {
+    const estimated = estimateBlockBands(
+      insideIndexes.map((i) => blocks[i]),
+      sections
+    );
+    insideIndexes.forEach((blockIndex, i) => {
+      bands[blockIndex] = estimated[i];
+    });
+    return { bands, usesRealCoords: false };
   }
 
+  // Bloco sem associação herda a seção vizinha; blocos na mesma seção dividem a faixa dela
+  const groups = new Map<ExtractedSection, number[]>();
+  let current = assigned.find(Boolean)!;
+  for (const i of insideIndexes) {
+    current = assigned[i] ?? current;
+    groups.set(current, [...(groups.get(current) ?? []), i]);
+  }
+  for (const [section, indexes] of groups) {
+    computeWeightedBandsInRange(
+      indexes.map((i) => blocks[i]),
+      section.topPct,
+      section.topPct + section.heightPct
+    ).forEach((band, i) => {
+      bands[indexes[i]] = band;
+    });
+  }
+
+  return {
+    bands,
+    usesRealCoords:
+      insideIndexes.length > 0 &&
+      insideIndexes.every((i) => assigned[i]) &&
+      groups.size === insideIndexes.length,
+  };
+}
+
+function estimateBlockBands(
+  blocks: WireframeBlock[],
+  validSections: ExtractedSection[]
+): BlockBand[] {
   const result: Array<BlockBand | null> = new Array(blocks.length).fill(null);
   let blockStart = 0;
   let blockEnd = blocks.length - 1;
@@ -194,10 +244,7 @@ function resolveBlockBands(
     }
   }
 
-  return {
-    bands: result.map((b) => b ?? { topPct: 0, heightPct: 10 }),
-    usesRealCoords: true,
-  };
+  return result.map((b) => b ?? { topPct: 0, heightPct: 10 });
 }
 
 function shortenFlowLabel(block: WireframeBlock): string {
@@ -313,6 +360,7 @@ export function WireframeTab({
   fullPageScreenshotBase64,
   screenshotMimeType = "image/jpeg",
   domSections,
+  captureInfo,
   initialFocusedIndex,
   onConsumeFocus,
   isAiLoading,
@@ -349,9 +397,11 @@ export function WireframeTab({
     setHoveredIndex(null);
   };
 
+  // No modo Rápida a captura é só a primeira dobra, então o que vem depois está fora dela
+  const isPartialCapture = captureInfo?.isPartialCapture ?? !fullPageScreenshotBase64;
   const { bands, usesRealCoords } = useMemo(
-    () => resolveBlockBands(blocks ?? [], domSections),
-    [blocks, domSections]
+    () => resolveBlockBands(blocks ?? [], domSections, isPartialCapture),
+    [blocks, domSections, isPartialCapture]
   );
 
   const scrollScreenshotToBand = useCallback(
@@ -463,9 +513,15 @@ export function WireframeTab({
               <span className="hidden sm:inline font-mono text-[11px] text-zinc-500">
                 · 1440px Desktop
               </span>
-              {usesRealCoords && (
-                <span className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
-                  Coordenadas DOM
+              {screenshotBase64 && (
+                <span
+                  className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${
+                    usesRealCoords
+                      ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
+                      : "border-zinc-700 bg-zinc-900 text-zinc-400"
+                  }`}
+                >
+                  {usesRealCoords ? "Coordenadas DOM" : "Posição estimada"}
                 </span>
               )}
             </div>
@@ -560,6 +616,7 @@ export function WireframeTab({
                   {/* Faixas proporcionais (SM/MD/LG) e pins numerados discretos */}
                   <div className="pointer-events-none absolute inset-0">
                     {bands.map((band, index) => {
+                      if (!band) return null;
                       const isActive = activeBlockIndex === index;
                       const isDimmed =
                         activeBlockIndex !== null && activeBlockIndex !== index;
@@ -666,6 +723,11 @@ export function WireframeTab({
                           {block.label}
                         </h4>
                         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          {isSplit && !bands[index] && (
+                            <span className="rounded-md border border-amber-500/25 bg-amber-950/20 px-2 py-0.5 text-[11px] font-medium text-amber-200/90">
+                              Fora da captura
+                            </span>
+                          )}
                           <span className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-[11px] text-zinc-400">
                             #{block.id}
                           </span>

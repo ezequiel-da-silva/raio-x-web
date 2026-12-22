@@ -77,6 +77,8 @@ export interface ScrapeResult {
   assets?: PageAssets;
   captureInfo?: CaptureInfo;
   domTree: DomNodeSummary[];
+  /** Fundo computado de <body>/<html> (transparente equivale ao branco padrão do navegador). */
+  pageBackground?: string;
   loadedFonts: string[];
   cleanupStats: CleanupStats;
   warning?: ScrapeWarning;
@@ -590,7 +592,7 @@ export async function scrapePage(
     const maxNodesLimit = mode === "full" ? 280 : 200;
     const maxHeightScanLimit = mode === "full" ? 6000 : 2600;
 
-    const { domTree, loadedFonts, title } = await page.evaluate(
+    const { domTree, loadedFonts, title, pageBackground } = await page.evaluate(
       ({ maxNodes, maxHeightScan }) => {
       const fontsSet = new Set<string>();
       if (document.fonts) {
@@ -733,6 +735,12 @@ export async function scrapePage(
         domTree,
         loadedFonts: Array.from(fontsSet),
         title: document.title || "",
+        pageBackground:
+          [document.body, document.documentElement]
+            .filter(Boolean)
+            .map((el) => window.getComputedStyle(el).backgroundColor)
+            .find((bg) => bg && bg !== "transparent" && bg !== "rgba(0, 0, 0, 0)") ||
+          "rgb(255, 255, 255)",
       };
     },
     { maxNodes: maxNodesLimit, maxHeightScan: maxHeightScanLimit }
@@ -977,6 +985,8 @@ export async function scrapePage(
           const headingText = (
             headingEl?.textContent ||
             el.getAttribute("aria-label") ||
+            // Sem heading, o texto visível identifica melhor a seção do que o id ou a tag
+            el.innerText?.trim() ||
             el.id ||
             el.tagName.toLowerCase()
           )
@@ -1056,6 +1066,7 @@ export async function scrapePage(
       assets,
       captureInfo,
       domTree,
+      pageBackground,
       loadedFonts,
       cleanupStats: {
         hiddenOverlays,

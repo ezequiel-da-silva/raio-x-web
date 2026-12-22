@@ -287,6 +287,29 @@ export function VisualDnaTab({
                 </div>
               </div>
             )}
+
+            {deterministic.borderRadii.length > 0 && (
+              <div className="pt-2 border-t border-zinc-800/80">
+                <p className="mb-2 text-[11px] uppercase tracking-wider text-zinc-500">
+                  Raios de Borda Detectados
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {deterministic.borderRadii.map((radius) => (
+                    <span
+                      key={radius}
+                      className="rounded bg-zinc-800/80 px-2 py-0.5 font-mono text-[11px] text-zinc-300"
+                    >
+                      {radius}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+            {visualDna?.css_variables_snippet.includes("/* estimado */") && (
+              <p className="text-[11px] text-zinc-500">
+                Raios marcados como &quot;estimado&quot; no código não foram detectados na página.
+              </p>
+            )}
           </div>
 
           <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4">

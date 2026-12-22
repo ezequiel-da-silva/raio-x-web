@@ -23,7 +23,8 @@ interface BeforeAfterSliderProps {
 
 const VIRTUAL_WIDTH = 1440;
 const HERO_VIRTUAL_HEIGHT = 900;
-const FULL_VIRTUAL_HEIGHT = 3600;
+const FULL_VIRTUAL_HEIGHT = 3600; // usado até o iframe informar a altura real
+const MAX_VIRTUAL_HEIGHT = 20_000;
 const MOBILE_WIDTH = 390;
 const MOBILE_HERO_HEIGHT = 680;
 
@@ -34,6 +35,20 @@ function sanitizeCssColor(color?: string): string {
     return trimmed;
   }
   return "#08090A";
+}
+
+/**
+ * Fixa unidades de viewport em relação a 900px. Sem isso, `min-h-screen` acompanharia a
+ * altura do iframe e a altura medida nunca corresponderia ao conteúdo.
+ */
+function freezeViewportUnits(html: string): string {
+  return html
+    .replace(/\b(min-h|max-h|h)-(?:screen|dvh|svh|lvh)\b/g, `$1-[${HERO_VIRTUAL_HEIGHT}px]`)
+    .replace(
+      /-\[(\d+(?:\.\d+)?)(?:vh|dvh|svh|lvh)\]/g,
+      (_, value: string) =>
+        `-[${Math.round((Number(value) / 100) * HERO_VIRTUAL_HEIGHT)}px]`
+    );
 }
 
 export function BeforeAfterSlider({
@@ -49,6 +64,8 @@ export function BeforeAfterSlider({
   const scrollFrameRef = useRef<HTMLDivElement>(null);
   const sideBySideRef = useRef<HTMLDivElement>(null);
   const mobileIframeRef = useRef<HTMLIFrameElement>(null);
+  const desktopIframeRef = useRef<HTMLIFrameElement>(null);
+  const [measured, setMeasured] = useState<{ html: string; height: number } | null>(null);
   const [position, setPosition] = useState(50);
   const [isDragging, setIsDragging] = useState(false);
   const [scale, setScale] = useState(1);
@@ -63,7 +80,9 @@ export function BeforeAfterSlider({
     (deviceView === "mobile" && (isScrollMode || hasRealMobileScreenshot));
   const isSideBySide = canToggleLayout && compareLayout === "side-by-side";
   const isDesktopSideBySide = deviceView === "desktop" && isSideBySide;
-  const virtualHeight = isScrollMode ? FULL_VIRTUAL_HEIGHT : HERO_VIRTUAL_HEIGHT;
+  const measuredHeight =
+    measured?.html === redesignHtmlTailwind ? measured.height : FULL_VIRTUAL_HEIGHT;
+  const virtualHeight = isScrollMode ? measuredHeight : HERO_VIRTUAL_HEIGHT;
   const safeSurface = sanitizeCssColor(surfaceColor);
 
   const handleMobileCurtainScroll = useCallback(
@@ -78,6 +97,26 @@ export function BeforeAfterSlider({
     },
     []
   );
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (
+        !desktopIframeRef.current ||
+        event.source !== desktopIframeRef.current.contentWindow ||
+        event.data?.type !== "raiox-redesign-height"
+      ) {
+        return;
+      }
+      const height = Math.ceil(Number(event.data.height));
+      if (!Number.isFinite(height) || height < 200) return;
+      setMeasured({
+        html: redesignHtmlTailwind,
+        height: Math.min(MAX_VIRTUAL_HEIGHT, height),
+      });
+    };
+    window.addEventListener("message", handleMessage);
+    return () => window.removeEventListener("message", handleMessage);
+  }, [redesignHtmlTailwind]);
 
   useEffect(() => {
     if (deviceView !== "desktop" || isSideBySide) return;
@@ -130,16 +169,28 @@ export function BeforeAfterSlider({
         padding: 0;
         background-color: ${safeSurface};
         width: ${VIRTUAL_WIDTH}px;
-        min-height: ${virtualHeight}px;
+        ${isScrollMode ? "" : `min-height: ${HERO_VIRTUAL_HEIGHT}px;`}
         overflow-x: hidden;
       }
     </style>
+    <script>
+      document.addEventListener("DOMContentLoaded", function () {
+        var report = function () {
+          parent.postMessage(
+            { type: "raiox-redesign-height", height: document.body.offsetHeight },
+            "*"
+          );
+        };
+        new ResizeObserver(report).observe(document.body);
+        window.addEventListener("load", report);
+      });
+    </script>
   </head>
   <body>
-    ${redesignHtmlTailwind}
+    ${freezeViewportUnits(redesignHtmlTailwind)}
   </body>
 </html>`;
-  }, [redesignHtmlTailwind, safeSurface, virtualHeight]);
+  }, [redesignHtmlTailwind, safeSurface, isScrollMode]);
 
   const mobileIframeSrcDoc = useMemo(() => {
     return `<!DOCTYPE html>
@@ -158,9 +209,6 @@ export function BeforeAfterSlider({
         overflow-x: hidden;
       }
     </style>
-  </head>
-  <body>
-    ${redesignHtmlTailwind}
     <script>
       window.addEventListener("message", function (event) {
         if (!event.data || event.data.type !== "raiox-sync-scroll") return;
@@ -173,6 +221,9 @@ export function BeforeAfterSlider({
         window.scrollTo({ top: ratio * maxScroll, behavior: "instant" });
       });
     </script>
+  </head>
+  <body>
+    ${redesignHtmlTailwind}
   </body>
 </html>`;
   }, [redesignHtmlTailwind, safeSurface]);
@@ -533,6 +584,7 @@ export function BeforeAfterSlider({
                 className="relative w-full overflow-hidden"
               >
                 <iframe
+                  ref={desktopIframeRef}
                   title="Prévia Lado a Lado do Redesign"
                   sandbox="allow-scripts"
                   srcDoc={desktopIframeSrcDoc}
@@ -574,6 +626,7 @@ export function BeforeAfterSlider({
                 className="absolute inset-0 overflow-hidden"
               >
                 <iframe
+                  ref={desktopIframeRef}
                   title="Prévia do Redesign"
                   sandbox="allow-scripts"
                   srcDoc={desktopIframeSrcDoc}
@@ -598,7 +651,11 @@ export function BeforeAfterSlider({
                   src={desktopOriginalSrc}
                   alt="Captura original do site analisado"
                   draggable={false}
-                  className="h-full w-full object-cover object-top"
+                  className={
+                    isScrollMode
+                      ? "block h-auto w-full"
+                      : "h-full w-full object-cover object-top"
+                  }
                 />
               </div>
             </div>

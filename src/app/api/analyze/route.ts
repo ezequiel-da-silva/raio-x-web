@@ -136,6 +136,17 @@ function formatSseEvent(event: string, data: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
+// Mensagens emitidas por normalizeTargetUrl e formatNavigationError (src/lib/scraper/browser.ts)
+const INVALID_URL_PATTERNS = [
+  /^Informe uma URL/i,
+  /^Informe um domínio/i,
+  /^Formato de URL inválido/i,
+  /^Apenas URLs com protocolo/i,
+  /^URL bloqueada por segurança/i,
+  /^Não foi possível acessar a URL/i,
+  /^Não foi possível resolver o domínio/i,
+];
+
 function classifyError(error: unknown): { code: string; message: string } {
   if (error instanceof z.ZodError) {
     const firstIssue = error.issues[0];
@@ -148,13 +159,7 @@ function classifyError(error: unknown): { code: string; message: string } {
   const rawMessage = error instanceof Error ? error.message : String(error);
   const lower = rawMessage.toLowerCase();
 
-  if (
-    lower.includes("url") ||
-    lower.includes("domínio") ||
-    lower.includes("protocolo") ||
-    lower.includes("ssrf") ||
-    lower.includes("ip")
-  ) {
+  if (INVALID_URL_PATTERNS.some((pattern) => pattern.test(rawMessage))) {
     return { code: "INVALID_URL", message: rawMessage };
   }
 
@@ -208,7 +213,11 @@ function classifyError(error: unknown): { code: string; message: string } {
     };
   }
 
-  if (lower.includes("executable doesn't exist") || lower.includes("playwright")) {
+  if (
+    lower.includes("executable doesn't exist") ||
+    lower.includes("playwright") ||
+    lower.includes("falha ao iniciar chromium")
+  ) {
     const detail = rawMessage
       .replace(/\u001b\[[0-9;]*m/g, "")
       .split(/\r?\n/)[0]
@@ -382,6 +391,7 @@ export async function POST(request: Request): Promise<Response> {
         // 4. event: ai_complete (no modo "full", dispara 2 chamadas paralelas: JSON leve + HTML puro)
         let aiResult: AnalysisResult;
         let modelUsed: string;
+        let isRedesignComplete = true;
 
         const baseAiInput = {
           url: scrapeResult.finalUrl,
@@ -390,6 +400,7 @@ export async function POST(request: Request): Promise<Response> {
           fullPageScreenshotBase64: scrapeResult.fullPageScreenshotBase64,
           pageSections: scrapeResult.pageSections,
           pageAssets: scrapeResult.assets,
+          captureInfo: scrapeResult.captureInfo,
           domTree: scrapeResult.domTree,
           deterministic,
         };
@@ -486,6 +497,7 @@ export async function POST(request: Request): Promise<Response> {
             return;
           }
 
+          isRedesignComplete = !htmlRes.repaired;
           const totalAiMs = Date.now() - pipelineStart;
           console.log(
             `[Analyze:full] Tempo total pipeline sequencial: ${(totalAiMs / 1000).toFixed(1)}s`
@@ -511,8 +523,9 @@ export async function POST(request: Request): Promise<Response> {
           modelUsed = singleRes.modelUsed;
         }
 
-        // Não grava no cache quando houver aviso de bloqueio/redirect/login wall
-        if (!scrapeResult.warning) {
+        // Não grava no cache com aviso de bloqueio/login wall nem com redesign reparado,
+        // para que uma nova análise possa gerar a versão completa
+        if (!scrapeResult.warning && isRedesignComplete) {
           setCachedAnalysis(cacheKey, {
             screenshot: scrapeResult.screenshotBase64,
             fullPageScreenshot: scrapeResult.fullPageScreenshotBase64,

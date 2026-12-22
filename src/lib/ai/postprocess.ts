@@ -1,0 +1,499 @@
+import type { AnalysisResult, WireframeBlock } from "@/lib/ai/schema";
+import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
+import type { ExtractedSection } from "@/lib/scraper/browser";
+import {
+  colorDistance,
+  getColorSaturation,
+  getContrastRatio,
+  getWcagLevel,
+  normalizeHex,
+} from "@/utils/color";
+
+/* -------------------------------------------------------------------------- */
+/* Redesign: logo por placeholder e reparo de HTML cortado                     */
+/* -------------------------------------------------------------------------- */
+
+/** Token curto enviado ao modelo no lugar da URL/data URI da logo. */
+export const LOGO_PLACEHOLDER = "__LOGO_URL__";
+
+export function injectLogoUrl(rawHtml: string, logoUrl?: string | null): string {
+  // O modelo às vezes escreve o nome do campo entre chaves em vez de copiar o marcador
+  const html = rawHtml.replace(/\{+\s*logoUrl\s*\}+/g, LOGO_PLACEHOLDER);
+  if (!html.includes(LOGO_PLACEHOLDER)) return html;
+  if (!logoUrl) {
+    return html.replace(/<img\b[^>]*__LOGO_URL__[^>]*>/gi, "");
+  }
+  const attributeSafeUrl = logoUrl.replace(/"/g, "%22").replace(/'/g, "%27");
+  return html.split(LOGO_PLACEHOLDER).join(attributeSafeUrl);
+}
+
+const VOID_TAGS = new Set([
+  "area", "base", "br", "col", "embed", "hr", "img", "input",
+  "link", "meta", "param", "source", "track", "wbr",
+]);
+
+interface OpenTag {
+  name: string;
+  start: number;
+}
+
+interface HtmlScan {
+  openTags: OpenTag[];
+  /** Posição da tag ou comentário que ficou sem fechamento, quando houver. */
+  incompleteAt: number | null;
+}
+
+/** Percorre o HTML respeitando aspas (classes Tailwind podem conter ">"). */
+function scanHtml(html: string): HtmlScan {
+  const openTags: OpenTag[] = [];
+  let i = 0;
+
+  while (i < html.length) {
+    const start = html.indexOf("<", i);
+    if (start === -1) break;
+
+    if (html.startsWith("<!--", start)) {
+      const end = html.indexOf("-->", start + 4);
+      if (end === -1) return { openTags, incompleteAt: start };
+      i = end + 3;
+      continue;
+    }
+
+    const next = html[start + 1];
+    if (next === undefined) return { openTags, incompleteAt: start };
+    if (!/[a-zA-Z/!]/.test(next)) {
+      i = start + 1;
+      continue;
+    }
+
+    let quote: string | null = null;
+    let end = -1;
+    for (let j = start + 1; j < html.length; j += 1) {
+      const ch = html[j];
+      if (quote) {
+        if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === ">") {
+        end = j;
+        break;
+      }
+    }
+    if (end === -1) return { openTags, incompleteAt: start };
+
+    const tag = html.slice(start, end + 1);
+    const match = tag.match(/^<(\/?)([a-zA-Z][\w-]*)/);
+    i = end + 1;
+    if (!match) continue;
+
+    const name = match[2].toLowerCase();
+    if (match[1]) {
+      const openIdx = openTags.map((t) => t.name).lastIndexOf(name);
+      if (openIdx !== -1) openTags.length = openIdx;
+      continue;
+    }
+
+    const isInsideSvg = openTags.some((t) => t.name === "svg");
+    const isSelfClosed = tag.endsWith("/>") && (isInsideSvg || name === "svg");
+    if (!VOID_TAGS.has(name) && !isSelfClosed) openTags.push({ name, start });
+  }
+
+  return { openTags, incompleteAt: null };
+}
+
+function hasVisibleContent(fragment: string): boolean {
+  if (/<(img|svg|input|video|iframe)\b/i.test(fragment)) return true;
+  return (
+    fragment
+      .replace(/<!--[\s\S]*?-->/g, "")
+      .replace(/<[^>]*>/g, "")
+      .trim().length > 0
+  );
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function getSiteName(title: string, url: string): string {
+  const firstSegment = title.split(/\s+[|–—-]\s+|\s*\|\s*/)[0]?.trim() ?? "";
+  if (firstSegment && firstSegment.length <= 40) return firstSegment;
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return firstSegment.slice(0, 40);
+  }
+}
+
+export interface RepairRedesignOptions {
+  finishReason: string | null;
+  title: string;
+  url: string;
+  hasLogo: boolean;
+  surfaceColor?: string;
+  textColor?: string;
+}
+
+function buildFallbackFooter(options: RepairRedesignOptions): string {
+  const siteName = escapeHtml(getSiteName(options.title, options.url));
+  const surface = normalizeHex(options.surfaceColor ?? "") ?? "#FFFFFF";
+  const text = normalizeHex(options.textColor ?? "") ?? "#18181B";
+  const logo = options.hasLogo
+    ? `\n      <img src="${LOGO_PLACEHOLDER}" alt="${siteName}" class="h-7 w-auto object-contain" onerror="this.style.display='none'" />`
+    : "";
+
+  return `
+  <footer class="border-t border-black/10 bg-[${surface}] text-[${text}]">
+    <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4 px-4 sm:px-6 lg:px-8 py-10">${logo}
+      <p class="text-sm">© ${new Date().getFullYear()} ${siteName}</p>
+    </div>
+  </footer>`;
+}
+
+/**
+ * Fecha um redesign interrompido pelo limite de tokens: remove a tag incompleta e
+ * os contêineres vazios do final, fecha as tags abertas e garante um footer.
+ * Deve rodar antes de `injectLogoUrl`.
+ */
+export function repairRedesignHtml(
+  rawHtml: string,
+  options: RepairRedesignOptions
+): { html: string; repaired: boolean } {
+  const initialScan = scanHtml(rawHtml);
+  const isTruncated =
+    options.finishReason === "MAX_TOKENS" ||
+    initialScan.incompleteAt !== null ||
+    !/<\/footer\s*>/i.test(rawHtml);
+
+  if (!isTruncated) return { html: rawHtml, repaired: false };
+
+  let html =
+    initialScan.incompleteAt !== null
+      ? rawHtml.slice(0, initialScan.incompleteAt)
+      : rawHtml;
+  const openTags = [...initialScan.openTags];
+
+  while (openTags.length > 1) {
+    const innermost = openTags[openTags.length - 1];
+    if (hasVisibleContent(html.slice(innermost.start))) break;
+    html = html.slice(0, innermost.start);
+    openTags.pop();
+  }
+  html = html.trimEnd().replace(/(?:\s*<!--(?:(?!-->)[\s\S])*-->)+$/, "");
+
+  // Mantém o contêiner raiz aberto para que o footer herde fonte e largura dele
+  const keepsRootOpen =
+    openTags.length > 0 && !["header", "section", "footer"].includes(openTags[0].name);
+  const rootTag = keepsRootOpen ? openTags.shift() : undefined;
+  for (const tag of openTags.reverse()) html += `</${tag.name}>`;
+
+  if (!/<\/footer\s*>/i.test(html)) html += buildFallbackFooter(options);
+  if (rootTag) html += `\n</${rootTag.name}>`;
+
+  return { html, repaired: true };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Wireframe: validação da associação bloco -> seção DOM                       */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Mantém só índices existentes e em ordem vertical. Em caso de conflito, preserva a
+ * maior sequência coerente para que um único índice errado não descarte os demais.
+ */
+export function validateDomSectionIndexes(
+  blocks: WireframeBlock[],
+  sections: ExtractedSection[] = []
+): WireframeBlock[] {
+  const known = new Set(sections.map((s) => s.index));
+  const candidates = blocks.flatMap((block, position) =>
+    typeof block.dom_section_index === "number" && known.has(block.dom_section_index)
+      ? [{ position, value: block.dom_section_index }]
+      : []
+  );
+
+  const chains: number[][] = [];
+  candidates.forEach((candidate, i) => {
+    let best: number[] = [];
+    for (let j = 0; j < i; j += 1) {
+      if (candidates[j].value <= candidate.value && chains[j].length > best.length) {
+        best = chains[j];
+      }
+    }
+    chains.push([...best, candidate.position]);
+  });
+  const longest = chains.reduce<number[]>(
+    (acc, chain) => (chain.length > acc.length ? chain : acc),
+    []
+  );
+  const validPositions = new Set(longest);
+
+  return blocks.map((block, position) => ({
+    ...block,
+    dom_section_index: validPositions.has(position)
+      ? block.dom_section_index
+      : undefined,
+  }));
+}
+
+/* -------------------------------------------------------------------------- */
+/* DNA Visual: tokens ancorados no DOM                                         */
+/* -------------------------------------------------------------------------- */
+
+const SAME_COLOR_DISTANCE = 36;
+// Uso mínimo em relação à cor de texto mais frequente da página
+const MIN_TEXT_COLOR_SHARE = 0.5;
+
+function isSameColor(a: string, b: string): boolean {
+  return colorDistance(a, b) <= SAME_COLOR_DISTANCE;
+}
+
+function pickTextColor(
+  current: string,
+  surface: string,
+  deterministic: DeterministicAnalysis
+): string {
+  const textColors = deterministic.textColors ?? [];
+  const highestCount = Math.max(1, ...textColors.map((c) => c.count));
+  const frequent = textColors.filter(
+    (c) =>
+      c.count / highestCount >= MIN_TEXT_COLOR_SHARE &&
+      getContrastRatio(c.hex, surface) >= 4.5
+  );
+  if (frequent.length === 0) return current;
+
+  return frequent.reduce((best, c) =>
+    getContrastRatio(c.hex, surface) > getContrastRatio(best.hex, surface) ? c : best
+  ).hex;
+}
+
+function pickAccentColor(
+  current: string,
+  palette: { primary: string; text: string; surface: string },
+  deterministic: DeterministicAnalysis
+): string {
+  const isDistinct = (hex: string) =>
+    !isSameColor(hex, palette.primary) && !isSameColor(hex, palette.text);
+
+  const detected = deterministic.dominantColors.find((c) => isSameColor(c.hex, current));
+  if (detected && isDistinct(detected.hex)) return detected.hex;
+
+  const replacement = deterministic.dominantColors.find(
+    (c) =>
+      isDistinct(c.hex) &&
+      !isSameColor(c.hex, palette.surface) &&
+      getColorSaturation(c.hex) >= 0.35
+  );
+  return replacement?.hex ?? current;
+}
+
+interface RadiusToken {
+  value: string;
+  estimated: boolean;
+}
+
+function deriveRadiusTokens(
+  borderRadii: string[]
+): Record<"sm" | "md" | "lg", RadiusToken> {
+  const values = borderRadii
+    .filter((r) => /^[\d.]+px$/.test(r))
+    .map((r) => Number.parseFloat(r))
+    .filter((n) => n > 0 && n < 100);
+  // Valores fracionários costumam vir de elementos escalados, não do design system
+  const wholeValues = values.filter(Number.isInteger);
+  const px = Array.from(new Set(wholeValues.length > 0 ? wholeValues : values)).sort(
+    (a, b) => a - b
+  );
+
+  const detected = (n: number): RadiusToken => ({ value: `${n}px`, estimated: false });
+  const estimated = (n: number): RadiusToken => ({
+    value: `${Math.max(1, Math.round(n))}px`,
+    estimated: true,
+  });
+
+  if (px.length === 0) {
+    return { sm: estimated(4), md: estimated(8), lg: estimated(16) };
+  }
+  if (px.length === 1) {
+    return { sm: estimated(px[0] / 2), md: detected(px[0]), lg: estimated(px[0] * 2) };
+  }
+  if (px.length === 2) {
+    return {
+      sm: detected(px[0]),
+      md: estimated((px[0] + px[1]) / 2),
+      lg: detected(px[1]),
+    };
+  }
+  return {
+    sm: detected(px[0]),
+    md: detected(px[Math.floor((px.length - 1) / 2)]),
+    lg: detected(px[px.length - 1]),
+  };
+}
+
+function buildTokenSnippets(
+  palette: AnalysisResult["visual_dna"]["palette"],
+  deterministic: DeterministicAnalysis
+): { tailwind: string; css: string } {
+  const isMonoFont = (font: string) => /mono|code|courier|consol|menlo/i.test(font);
+  const quote = (font: string) => `'${font.replace(/['\\]/g, "")}'`;
+  const sansFont = deterministic.fonts.find((f) => !isMonoFont(f));
+  const monoFont = deterministic.fonts.find(isMonoFont);
+  const sans = [...(sansFont ? [quote(sansFont)] : []), "sans-serif"];
+  const mono = [...(monoFont ? [quote(monoFont)] : []), "monospace"];
+  const radius = deriveRadiusTokens(deterministic.borderRadii);
+  const note = (token: RadiusToken) => (token.estimated ? " /* estimado */" : "");
+  const jsList = (fonts: string[]) =>
+    fonts.map((f) => (f.startsWith("'") ? f : `'${f}'`)).join(", ");
+
+  return {
+    tailwind: `module.exports = {
+  theme: {
+    extend: {
+      colors: {
+        primary: '${palette.primary}',
+        secondary: '${palette.secondary}',
+        surface: '${palette.surface}',
+        text: '${palette.text}',
+        accent: '${palette.accent}'
+      },
+      fontFamily: {
+        sans: [${jsList(sans)}],
+        mono: [${jsList(mono)}]
+      },
+      borderRadius: {
+        sm: '${radius.sm.value}',${note(radius.sm)}
+        md: '${radius.md.value}',${note(radius.md)}
+        lg: '${radius.lg.value}',${note(radius.lg)}
+        full: '9999px'
+      }
+    }
+  }
+}`,
+    css: `:root {
+  --color-primary: ${palette.primary};
+  --color-secondary: ${palette.secondary};
+  --color-surface: ${palette.surface};
+  --color-text: ${palette.text};
+  --color-accent: ${palette.accent};
+  --font-sans: ${sans.join(", ")};
+  --font-mono: ${mono.join(", ")};
+  --radius-sm: ${radius.sm.value};${note(radius.sm)}
+  --radius-md: ${radius.md.value};${note(radius.md)}
+  --radius-lg: ${radius.lg.value};${note(radius.lg)}
+}`,
+  };
+}
+
+export function stabilizeVisualDna(
+  visualDna: AnalysisResult["visual_dna"],
+  deterministic: DeterministicAnalysis
+): AnalysisResult["visual_dna"] {
+  // Upload manual de print: não há DOM para ancorar os tokens
+  if (deterministic.dominantColors.length === 0) return visualDna;
+
+  const normalize = (hex: string) => normalizeHex(hex) ?? hex;
+  const primary = normalize(visualDna.palette.primary);
+  const surface =
+    normalizeHex(visualDna.palette.surface) ??
+    deterministic.surfaceColor ??
+    visualDna.palette.surface;
+  const text = pickTextColor(normalize(visualDna.palette.text), surface, deterministic);
+  const palette = {
+    primary,
+    secondary: normalize(visualDna.palette.secondary),
+    surface,
+    text,
+    accent: pickAccentColor(
+      normalize(visualDna.palette.accent),
+      { primary, text, surface },
+      deterministic
+    ),
+  };
+  const snippets = buildTokenSnippets(palette, deterministic);
+
+  return {
+    ...visualDna,
+    palette,
+    tailwind_config_snippet: snippets.tailwind,
+    css_variables_snippet: snippets.css,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Auditoria UX: contrastes medidos e ações sem conteúdo                       */
+/* -------------------------------------------------------------------------- */
+
+export interface MeasuredContrast {
+  text: string;
+  surface: string;
+  ratio: number;
+  wcag: string;
+}
+
+export function measureTextContrasts(
+  deterministic: DeterministicAnalysis
+): MeasuredContrast[] {
+  const surface = deterministic.surfaceColor;
+  if (!surface) return [];
+
+  return (deterministic.textColors ?? [])
+    .map(({ hex }) => {
+      const ratio = getContrastRatio(hex, surface);
+      return { text: hex, surface, ratio, wcag: getWcagLevel(ratio) };
+    })
+    // Abaixo disso o texto quase certamente está sobre outro fundo (ex.: branco em botão)
+    .filter((pair) => pair.ratio >= 1.6)
+    .slice(0, 6);
+}
+
+// Temas que um screenshot não comprova, mesmo quando o modelo ignora a instrução do prompt
+const UNVERIFIABLE_ACTION_PATTERNS = [
+  /(estados?|indicador(es)?|an(el|éis)|contorno|outline)\b.{0,24}\bfoco\b/i,
+  /\bfoco (visível|visual|por teclado|do teclado)/i,
+  /(tempo|velocidade) de carregamento/i,
+  /\baria-/i,
+  /\bhover\b/i,
+  // O modelo recebe um marcador no lugar da URL da logo e pode tratá-lo como defeito do site
+  /\blogo(tipo)?\b.*\b(caminho|url|src)\b/i,
+];
+
+function isActionable(action?: string): boolean {
+  const trimmed = action?.trim() ?? "";
+  return (
+    trimmed.length > 0 &&
+    !/^(manter|mantenha)\b/i.test(trimmed) &&
+    !UNVERIFIABLE_ACTION_PATTERNS.some((pattern) => pattern.test(trimmed))
+  );
+}
+
+export function removeEmptyActions<
+  T extends Pick<AnalysisResult, "visual_dna" | "ux_audit">,
+>(result: T): T {
+  const details = result.ux_audit.score_details;
+  const clean = (detail: { reason: string; action?: string }) => ({
+    reason: detail.reason,
+    action: isActionable(detail.action) ? detail.action : undefined,
+  });
+
+  return {
+    ...result,
+    visual_dna: {
+      ...result.visual_dna,
+      improvement_actions: result.visual_dna.improvement_actions?.filter(isActionable),
+    },
+    ux_audit: {
+      ...result.ux_audit,
+      quick_wins: result.ux_audit.quick_wins.filter(isActionable),
+      score_details: details && {
+        hierarchy: clean(details.hierarchy),
+        contrast: clean(details.contrast),
+        clarity: clean(details.clarity),
+      },
+    },
+  };
+}

@@ -1,5 +1,11 @@
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
-import type { DomNodeSummary, PageAssets } from "@/lib/scraper/browser";
+import type {
+  CaptureInfo,
+  DomNodeSummary,
+  ExtractedSection,
+  PageAssets,
+} from "@/lib/scraper/browser";
+import { LOGO_PLACEHOLDER, measureTextContrasts } from "@/lib/ai/postprocess";
 import type { AnalysisResult, StructuralAnalysisResult } from "@/lib/ai/schema";
 
 export const SYSTEM_PROMPT = `Você é um Especialista Sênior em UI/UX, Design Systems e Engenharia Front-end.
@@ -30,12 +36,14 @@ Diretrizes por seção:
 3. wireframe_blocks:
    - Liste de 4 a 8 blocos estruturais que representam a arquitetura de informação da página (especialmente Above the Fold e seções inferíveis do DOM), em ordem vertical.
    - Cada bloco deve ter id curto em kebab-case, label clara (ex: "Navbar Principal", "Hero com Proposta de Valor"), purpose (objetivo de conversão/navegação) e relative_height ("sm", "md" ou "lg").
+   - dom_section_index: quando houver o bloco "SEÇÕES DO DOM", informe o indice da seção correspondente, comparando título e posição (nunca apenas a ordem). Omita quando o bloco não corresponder a nenhuma seção listada.
 
 4. ux_audit:
    - scores: notas inteiras de 0 a 100 para hierarchy (hierarquia visual), contrast (contraste e legibilidade) e clarity (clareza da proposta de valor e CTA).
    - score_details: para cada um dos 3 critérios (hierarchy, contrast, clarity), retorne reason (1 frase curta explicando o porquê da nota) e action (1 frase curta explicando como melhorar).
+   - EVIDÊNCIA OBRIGATÓRIA: cada action, quick_win e improvement_action deve citar um elemento ou texto visível na captura e uma mudança concreta (o que mudar e para quê). NUNCA escreva ações do tipo "Manter..." e NUNCA afirme algo que a captura não comprova (velocidade de carregamento, foco por teclado, responsividade, comportamento de hover). Se não houver melhoria real para um critério, omita o campo action. Sobre contraste, use os valores de "CONTRASTES MEDIDOS" e não critique nem peça AAA para pares que já passam em AA.
    - quick_wins: no máximo 3 ações práticas e de alto impacto que podem ser aplicadas rapidamente.
-   - microcopy_suggestions: no máximo 3 sugestões concretas comparando textos reais extraídos do site (current) com versões mais claras e orientadas a conversão (suggested), o motivo (reason), além de section_id (id exato do bloco correspondente em wireframe_blocks) e section_index (índice 0-based desse bloco em wireframe_blocks).
+   - microcopy_suggestions: de 3 a 5 sugestões concretas (menos apenas se não houver textos suficientes) comparando textos reais extraídos do site (current) com versões mais claras e orientadas a conversão (suggested), o motivo (reason), além de section_id (id exato do bloco correspondente em wireframe_blocks) e section_index (índice 0-based desse bloco em wireframe_blocks).
 
 5. redesign_hero:
    - html_tailwind: gere o HTML do redesign usando exclusivamente classes utilitárias responsivas do Tailwind CSS (incluindo breakpoints mobile-first como sm:, md:, lg:), respeitando rigorosamente o modo de análise informado no prompt do usuário:
@@ -53,7 +61,7 @@ Diretrizes por seção:
      * Aplique classes responsivas do Tailwind (sm:, md:, lg:, grids e padding adaptáveis) para que o código fique excelente tanto em Desktop (1440px) quanto em Mobile (390px) sem overflow horizontal.
      * Em qualquer barra de anúncio superior (top banner), navbar ou faixa de badges, use "flex-wrap justify-center gap-x-3 gap-y-1 text-center" em telas pequenas (390px) para evitar texto espremido em colunas estreitas no Mobile.
      * Preserve a marca, o nicho, o esquema claro/escuro (background/surface coerente) e a essência do produto original, elevando drasticamente a hierarquia visual, espaçamento, contraste WCAG, tipografia e clareza do CTA.
-     * ATIVOS REAIS (LOGO E IMAGENS): se o bloco "ATIVOS REAIS EXTRAÍDOS" fornecer "logoUrl", use-o OBRIGATORIAMENTE no <header> (e no <footer>, quando houver) via <img src="..." alt="..." class="h-7 sm:h-8 w-auto object-contain" onerror="this.style.display='none'" />. Se houver imagens reais nas seções, reutilize essas URLs exatas nas seções correspondentes com "object-cover" ou "object-contain", loading="lazy" e onerror="this.style.display='none'". NUNCA invente URLs externas (Unsplash, Pexels, placeholders); quando não houver imagem extraída para uma seção, construa com HTML/Tailwind puro (cards, badges, gradientes sutis) ou SVG inline simples.
+     * ATIVOS REAIS (LOGO E IMAGENS): se o bloco "ATIVOS REAIS EXTRAÍDOS" fornecer "logoUrl", copie esse valor literalmente (é um marcador que o servidor substitui; não o trate como defeito do site na auditoria) e use-o OBRIGATORIAMENTE no <header> (e no <footer>, quando houver) via <img src="..." alt="..." class="h-7 sm:h-8 w-auto object-contain" onerror="this.style.display='none'" />. Se houver imagens reais nas seções, reutilize essas URLs exatas nas seções correspondentes com "object-cover" ou "object-contain", loading="lazy" e onerror="this.style.display='none'". NUNCA invente URLs externas (Unsplash, Pexels, placeholders); quando não houver imagem extraída para uma seção, construa com HTML/Tailwind puro (cards, badges, gradientes sutis) ou SVG inline simples.
      * REGRA CONDICIONAL PARA E-COMMERCE (quando metadata.page_type for "product_page"): em vez de gerar um Hero genérico de SaaS, estruture uma Página de Produto moderna e focada em conversão contendo: barra de navegação com busca, galeria/mockup visual do produto à esquerda, e coluna de compra à direita com título do produto, avaliação em estrelas, selo de desconto, preço à vista (PIX) e parcelado em destaque, campo de cálculo de frete/CEP e botões claros de "Comprar agora" e "Adicionar ao carrinho".
    - design_rationale: explique em 3 a 5 frases (em pt-BR) quais problemas do original foram resolvidos no redesign e por que as decisões melhoram conversão e UX.`;
 
@@ -65,6 +73,47 @@ export interface BuildUserPromptInput {
   hasFullPageScreenshot?: boolean;
   pageSectionCount?: number;
   pageAssets?: PageAssets;
+  domSections?: ExtractedSection[];
+  captureInfo?: CaptureInfo;
+}
+
+function formatDomSectionsForPrompt(
+  sections?: ExtractedSection[],
+  captureInfo?: CaptureInfo
+): string[] {
+  const lines: string[] = [];
+  if (sections && sections.length > 0) {
+    lines.push(
+      ``,
+      `=== SEÇÕES DO DOM (use o indice em wireframe_blocks[].dom_section_index) ===`,
+      JSON.stringify(
+        sections.map((s) => ({
+          indice: s.index,
+          tag: s.tag,
+          titulo: s.labelHint,
+          inicioPct: s.topPct,
+          alturaPct: s.heightPct,
+        }))
+      )
+    );
+  }
+  if (captureInfo?.isPartialCapture) {
+    lines.push(
+      ``,
+      `ATENÇÃO — CAPTURA PARCIAL: as imagens cobrem só ${captureInfo.capturedPct}% da página (${captureInfo.capturedHeight}px de ${captureInfo.totalHeight}px). O que vem depois, incluindo o rodapé, pode não estar visível. Não associe esses blocos a uma seção: omita dom_section_index neles.`
+    );
+  }
+  return lines;
+}
+
+function formatContrastsForPrompt(deterministic: DeterministicAnalysis): string[] {
+  const contrasts = measureTextContrasts(deterministic);
+  if (contrasts.length === 0) return [];
+  return [
+    ``,
+    `=== CONTRASTES MEDIDOS (cor de texto sobre o fundo predominante; pares aproximados, pois o texto pode estar sobre outro fundo) ===`,
+    JSON.stringify(contrasts),
+  ];
 }
 
 function formatPageAssetsForPrompt(pageAssets?: PageAssets): string[] {
@@ -90,7 +139,7 @@ function formatPageAssetsForPrompt(pageAssets?: PageAssets): string[] {
     ``,
     `=== ATIVOS REAIS EXTRAÍDOS (USE ESTAS URLs EXATAS — NUNCA INVENTE URLs) ===`,
     JSON.stringify({
-      logoUrl: pageAssets.logoUrl,
+      logoUrl: pageAssets.logoUrl ? LOGO_PLACEHOLDER : null,
       logoAlt: pageAssets.logoAlt,
       sections: sectionsWithImages,
     }),
@@ -136,6 +185,8 @@ export function buildUserPrompt({
   hasFullPageScreenshot,
   pageSectionCount = 0,
   pageAssets,
+  domSections,
+  captureInfo,
 }: BuildUserPromptInput): string {
   if (domTree.length === 0) {
     return [
@@ -171,10 +222,10 @@ export function buildUserPrompt({
   const headerInstructions = hasFullPageScreenshot
     ? [
         pageSectionCount > 0
-          ? `Analise o site abaixo usando as ${pageSectionCount} FAIXAS VERTICAIS SEQUENCIAIS anexadas (Seção 1 até Seção ${pageSectionCount}, cada uma com 1440×1200px, do topo ao rodapé) e os dados técnicos extraídos:`
+          ? `Analise o site abaixo usando as ${pageSectionCount} FAIXAS VERTICAIS SEQUENCIAIS anexadas (Seção 1 até Seção ${pageSectionCount}, cada uma com até 1440×1200px, a partir do topo) e os dados técnicos extraídos:`
           : `Analise o site abaixo usando as DUAS imagens anexadas (Above the Fold 1440×900 + Página Completa com scroll) e os dados técnicos extraídos:`,
         `REGRAS IMPORTANTES PARA O MODO COMPLETO (mode === "full"):`,
-        `* Percorra TODAS as seções recebidas em ordem vertical, do <header> ao <footer>, sem omitir blocos intermediários.`,
+        `* Percorra TODAS as seções recebidas em ordem vertical, sem omitir blocos intermediários.`,
         `* O campo wireframe_blocks deve mapear a arquitetura completa de todas as seções visíveis nas faixas recebidas (incluindo prova social, recursos, diferenciais, preços/FAQ se existirem e rodapé).`,
         `* O campo redesign_hero.html_tailwind DEVE conter no mínimo 5 blocos HTML distintos em sequência (1. <header> + <section> Hero; 2. <section> Prova Social/Logos; 3. <section> Grade de Recursos/Soluções com mínimo 3 cards em desktop; 4. <section> Diferenciais/IA; 5. <section> CTA Final + <footer> completo com colunas de links), acompanhando todas as seções recebidas, com espaçamento vertical realista (py-16/py-24), usando 100% do mesmo idioma da página original e classes responsivas Tailwind (md:, lg:). Não pare após a Hero.`,
         `* O campo ux_audit deve analisar a PÁGINA INTEIRA (incluindo seções abaixo da dobra, fluxos de conversão e rodapé).`,
@@ -204,6 +255,8 @@ export function buildUserPrompt({
     ``,
     `=== ELEMENTOS VISÍVEIS DO DOM (AMOSTRA) ===`,
     JSON.stringify(compactDom),
+    ...formatDomSectionsForPrompt(domSections, captureInfo),
+    ...formatContrastsForPrompt(deterministic),
     ...formatPageAssetsForPrompt(pageAssets),
   ].join("\n");
 }
@@ -216,9 +269,9 @@ Responda SEMPRE em Português do Brasil (pt-BR), em JSON estritamente aderente a
 Diretrizes:
 1. metadata: detected_niche preciso, page_type ("homepage" | "landing_page" | "product_page" | "other") e design_tone.
 2. visual_dna: consistency_score (0–100), consistency_summary (2–3 frases), score_reasons (2–4 motivos curtos explicando o que puxou a nota para cima/baixo), improvement_actions (2–3 ajustes práticos para elevar a consistência), palette semântica real (primary, secondary, surface, text, accent), tailwind_config_snippet (multi-linha com colors, fontFamily sans/mono e borderRadius sm/md/lg/full) e css_variables_snippet (:root multi-linha com cores, --font-sans/--font-mono e --radius-sm/md/lg).
-3. wireframe_blocks: liste de 5 a 8 blocos estruturais em ordem vertical cobrindo TODAS as seções recebidas (do Header/Hero até o Footer).
-4. ux_audit: scores inteiros 0–100 (hierarchy, contrast, clarity), score_details com reason (porquê da nota) e action (como melhorar) para hierarchy, contrast e clarity, até 3 quick_wins e até 3 microcopy_suggestions com textos reais da página + section_id (id exato de wireframe_blocks) e section_index (índice 0-based em wireframe_blocks).
-5. redesign_hero.design_rationale: explique em 3 a 4 frases quais problemas do original devem ser resolvidos no redesign completo e por que melhoram conversão e UX.`;
+3. wireframe_blocks: liste de 5 a 8 blocos estruturais em ordem vertical cobrindo TODAS as seções recebidas. Em cada bloco, informe dom_section_index com o indice da seção correspondente em "SEÇÕES DO DOM", comparando título e posição (nunca apenas a ordem). Omita o campo se o bloco estiver fora da captura ou não corresponder a nenhuma seção.
+4. ux_audit: scores inteiros 0–100 (hierarchy, contrast, clarity), score_details com reason (porquê da nota) e action (como melhorar) para hierarchy, contrast e clarity, até 3 quick_wins e de 3 a 5 microcopy_suggestions (menos apenas se não houver textos suficientes) com textos reais da página + section_id (id exato de wireframe_blocks) e section_index (índice 0-based em wireframe_blocks). EVIDÊNCIA OBRIGATÓRIA: cada action, quick_win e improvement_action deve citar um elemento ou texto visível na captura e uma mudança concreta (o que mudar e para quê). NUNCA escreva ações do tipo "Manter..." e NUNCA afirme algo que a captura não comprova (velocidade de carregamento, foco por teclado, responsividade, comportamento de hover). Se não houver melhoria real para um critério, omita o campo action. Sobre contraste, use os valores de "CONTRASTES MEDIDOS" e não critique nem peça AAA para pares que já passam em AA.
+5. redesign_hero.design_rationale: explique em 3 a 5 frases, cobrindo a página inteira (hero, seções intermediárias e fechamento) e não só a Hero, quais problemas do original devem ser resolvidos no redesign completo e por que melhoram conversão e UX.`;
 
 export const REDESIGN_HTML_SYSTEM_PROMPT = `Você é um Especialista Sênior em UI/UX e Engenharia Front-end especialista em Tailwind CSS.
 Sua única tarefa é gerar o fragmento HTML + Tailwind CSS do REDESIGN COMPLETO da página analisada.
@@ -237,9 +290,9 @@ REGRAS CRÍTICAS:
 - FOOTER OBRIGATÓRIO: finalize SEMPRE com um <footer> compacto e estruturado (marca, colunas de links em grid-cols-2 md:grid-cols-4 e linha de copyright no mesmo idioma), mesmo quando a página tiver 5 ou mais seções. Se precisar economizar espaço/tokens, torne os cards intermediários mais concisos — NUNCA omita o <footer>.
 - Em qualquer barra de anúncio superior, navbar ou faixa de badges, use "flex-wrap justify-center gap-x-3 gap-y-1 text-center" em telas pequenas.
 - Preserve a marca, o nicho e o esquema claro/escuro (background/surface coerente) do site original, com espaçamento vertical realista (py-16/py-20).
-- MANTENHA O HTML CONCISO E LIMPO (~120 a 190 linhas): evite SVGs inline gigantes, ícones verbosos ou comentários HTML desnecessários. Use cards/badges/gradientes Tailwind limpos e SVGs mínimos (1–2 paths).
+- MANTENHA O HTML CONCISO E LIMPO (~110 a 150 linhas): não escreva comentários HTML, evite SVGs inline gigantes e listas longas de classes repetidas, e use no máximo 6 cards por grade. Reserve espaço para o <footer>: ele é parte obrigatória da resposta. Use cards/badges/gradientes Tailwind limpos e SVGs mínimos (1–2 paths).
 - ATIVOS REAIS OBRIGATÓRIOS (LOGO E IMAGENS):
-  * Quando "logoUrl" for fornecido em "ATIVOS REAIS EXTRAÍDOS", use-o OBRIGATORIAMENTE no <header> e no <footer> via <img src="{logoUrl}" alt="..." class="h-7 sm:h-8 w-auto object-contain" onerror="this.style.display='none'" />.
+  * Quando "logoUrl" for fornecido em "ATIVOS REAIS EXTRAÍDOS", copie o valor literalmente (é um marcador que o servidor substitui pela logo real) e use-o OBRIGATORIAMENTE no <header> e no <footer> via <img src="${LOGO_PLACEHOLDER}" alt="..." class="h-7 sm:h-8 w-auto object-contain" onerror="this.style.display='none'" />.
   * Quando houver "images" extraídas nas seções, incorpore essas URLs reais exatas nas seções correspondentes usando "object-cover" ou "object-contain", loading="lazy" e onerror="this.style.display='none'" para evitar ícones quebrados caso haja bloqueio de hotlink.
   * NUNCA invente URLs externas (Unsplash, Pexels, placeholders); use exclusivamente as URLs fornecidas em "ATIVOS REAIS EXTRAÍDOS". Se uma seção não tiver imagens extraídas, use composição visual limpa com Tailwind/gradientes/SVG mínimo.`;
 

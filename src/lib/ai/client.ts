@@ -19,6 +19,13 @@ import {
   type BuildUserPromptInput,
   type BlueprintAnalysisRef,
 } from "./prompt";
+import {
+  injectLogoUrl,
+  removeEmptyActions,
+  repairRedesignHtml,
+  stabilizeVisualDna,
+  validateDomSectionIndexes,
+} from "./postprocess";
 
 const PRIMARY_GEMINI_MODEL =
   process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
@@ -118,6 +125,8 @@ export interface StructuralAnalysisResponse {
 
 export interface RedesignHtmlResponse {
   htmlTailwind: string;
+  /** true quando o HTML veio incompleto e foi fechado no servidor. */
+  repaired: boolean;
   modelUsed: string;
   durationMs: number;
 }
@@ -216,6 +225,22 @@ function buildImageParts(input: AnalyzeWithGeminiInput, textPrompt: string): Gem
 
   parts.push({ text: textPrompt });
   return parts;
+}
+
+/** Ajustes determinísticos comuns às análises Rápida, Completa e por upload. */
+function refineAnalysis<T extends StructuralAnalysisResult>(
+  result: T,
+  input: AnalyzeWithGeminiInput
+): T {
+  const cleaned = removeEmptyActions(result);
+  return {
+    ...cleaned,
+    visual_dna: stabilizeVisualDna(cleaned.visual_dna, input.deterministic),
+    wireframe_blocks: validateDomSectionIndexes(
+      cleaned.wireframe_blocks,
+      input.pageAssets?.sections
+    ),
+  };
 }
 
 interface RunGeminiChainOptions {
@@ -436,6 +461,7 @@ export async function analyzeWithGemini(
     ...input,
     hasFullPageScreenshot: isFullAnalysis,
     pageSectionCount: input.pageSections?.length ?? 0,
+    domSections: input.pageAssets?.sections,
   });
 
   const parts = buildImageParts(input, userPrompt);
@@ -465,7 +491,17 @@ export async function analyzeWithGemini(
   }
 
   try {
-    const result = AnalysisResultSchema.parse(parsedJson);
+    const parsed = refineAnalysis(AnalysisResultSchema.parse(parsedJson), input);
+    const result: AnalysisResult = {
+      ...parsed,
+      redesign_hero: {
+        ...parsed.redesign_hero,
+        html_tailwind: injectLogoUrl(
+          parsed.redesign_hero.html_tailwind,
+          input.pageAssets?.logoUrl
+        ),
+      },
+    };
     return { result, modelUsed };
   } catch (err) {
     console.error("[Gemini:single] Erro de validação Zod na resposta", {
@@ -486,6 +522,7 @@ export async function analyzeStructuralWithGemini(
   const userPrompt = buildUserPrompt({
     ...input,
     pageAssets: undefined,
+    domSections: input.pageAssets?.sections,
     hasFullPageScreenshot: true,
     pageSectionCount: input.pageSections?.length ?? 0,
   });
@@ -499,7 +536,7 @@ export async function analyzeStructuralWithGemini(
     systemInstruction: STRUCTURAL_SYSTEM_PROMPT,
     responseMimeType: "application/json",
     responseJsonSchema,
-    maxOutputTokens: 3072,
+    maxOutputTokens: 4096,
     onFallback: input.onFallback,
   });
 
@@ -517,7 +554,7 @@ export async function analyzeStructuralWithGemini(
   }
 
   try {
-    const result = StructuralAnalysisSchema.parse(parsedJson);
+    const result = refineAnalysis(StructuralAnalysisSchema.parse(parsedJson), input);
     return { result, modelUsed, durationMs };
   } catch (err) {
     console.error("[Gemini:structural] Erro de validação Zod na resposta", {
@@ -568,25 +605,36 @@ export async function generateRedesignHtmlWithGemini(
     parts,
     systemInstruction: REDESIGN_HTML_SYSTEM_PROMPT,
     responseMimeType: "text/plain",
-    maxOutputTokens: 6144,
+    maxOutputTokens: 8192,
     onFallback: input.onFallback,
   });
 
-  const htmlTailwind = stripHtmlCodeFences(text);
-  const hasFooter = /<footer[\s>]/i.test(htmlTailwind);
+  const rawHtml = stripHtmlCodeFences(text);
+  const hasFooter = /<\/footer\s*>/i.test(rawHtml);
+  const palette = input.structuralResult?.visual_dna.palette;
+  const { html: completeHtml, repaired } = repairRedesignHtml(rawHtml, {
+    finishReason,
+    title: input.title,
+    url: input.url,
+    hasLogo: Boolean(input.pageAssets?.logoUrl),
+    surfaceColor: palette?.surface,
+    textColor: palette?.text,
+  });
+  const htmlTailwind = injectLogoUrl(completeHtml, input.pageAssets?.logoUrl);
   const extractedImagesCount =
     input.pageAssets?.sections.reduce((acc, s) => acc + s.images.length, 0) ?? 0;
   console.log("[Gemini:redesign_html]", {
     model: modelUsed,
     durationSec: Number((durationMs / 1000).toFixed(1)),
-    htmlLength: htmlTailwind.length,
+    htmlLength: rawHtml.length,
+    repaired,
     hasFooter,
     hasLogoAsset: Boolean(input.pageAssets?.logoUrl),
     extractedImagesCount,
     finishReason,
   });
 
-  if (!htmlTailwind || !htmlTailwind.includes("<")) {
+  if (!rawHtml.includes("<")) {
     console.error("[Gemini:redesign_html] HTML inválido ou vazio", {
       model: modelUsed,
       preview: text.slice(0, 160),
@@ -594,7 +642,7 @@ export async function generateRedesignHtmlWithGemini(
     throw new Error("O modelo Gemini não retornou um HTML válido para o redesign.");
   }
 
-  return { htmlTailwind, modelUsed, durationMs };
+  return { htmlTailwind, repaired, modelUsed, durationMs };
 }
 
 export interface ConsolidatedBlueprintResponse {

@@ -19,8 +19,17 @@ export interface DominantColor {
   wcagOnDark: WcagLevel;
 }
 
+export interface TextColorUsage {
+  hex: string;
+  count: number;
+}
+
 export interface DeterministicAnalysis {
   dominantColors: DominantColor[];
+  /** Cores de texto exatas (sem agrupamento), da mais para a menos usada. */
+  textColors?: TextColorUsage[];
+  /** Fundo predominante estimado pela área ocupada no DOM. */
+  surfaceColor?: string;
   fonts: string[];
   fontSizes: string[];
   borderRadii: string[];
@@ -36,6 +45,9 @@ interface ColorBucket {
 }
 
 const COLOR_MERGE_THRESHOLD = 36;
+
+// Contêineres herdam uma cor que normalmente não aparece em nenhum texto visível
+const CONTAINER_TAGS = new Set(["header", "nav", "main", "section", "footer", "form"]);
 
 const IGNORED_FONT_SUBSTRINGS = [
   "fallback",
@@ -97,6 +109,23 @@ function extractBorderRadiusTokens(rawRadius: string): string[] {
   return Array.from(new Set(parts));
 }
 
+/** Fundo que cobre a maior parte da página ou, na falta dele, o fundo de <body>. */
+function estimateSurfaceColor(scrape: ScrapeResult): string {
+  const areaByColor = new Map<string, number>();
+  let pageArea = 1;
+
+  for (const node of scrape.domTree) {
+    const { y, width, height } = node.boundingBox;
+    pageArea = Math.max(pageArea, 1440 * (y + height));
+    const hex = rgbToHex(node.computedStyle.backgroundColor);
+    if (hex) areaByColor.set(hex, (areaByColor.get(hex) ?? 0) + width * height);
+  }
+
+  const [largest] = Array.from(areaByColor.entries()).sort((a, b) => b[1] - a[1]);
+  if (largest && largest[1] >= pageArea * 0.5) return largest[0];
+  return rgbToHex(scrape.pageBackground ?? "") ?? "#FFFFFF";
+}
+
 export function runDeterministicAnalysis(
   scrape: ScrapeResult
 ): DeterministicAnalysis {
@@ -105,6 +134,7 @@ export function runDeterministicAnalysis(
   const fontSizeCounts = new Map<string, number>();
   const headingFontSizes = new Set<string>();
   const radiusCounts = new Map<string, number>();
+  const textColorCounts = new Map<string, number>();
 
   for (const loaded of scrape.loadedFonts) {
     if (loaded && !isNoiseFont(loaded)) {
@@ -163,6 +193,10 @@ export function runDeterministicAnalysis(
     );
     if (node.text.length > 0) {
       addColorSample(node.computedStyle.color, "text", 1.5, isInteractive);
+      const textHex = rgbToHex(node.computedStyle.color);
+      if (textHex && !CONTAINER_TAGS.has(node.tag)) {
+        textColorCounts.set(textHex, (textColorCounts.get(textHex) ?? 0) + 1);
+      }
     }
 
     const families = parsePrimaryFontFamily(node.computedStyle.fontFamily);
@@ -254,8 +288,15 @@ export function runDeterministicAnalysis(
 
   const summary = `Analisados ${scrape.domTree.length} elementos visíveis. Cores dominantes: ${topColorsText || "não identificadas"}. Tipografia principal: ${topFontsText}.`;
 
+  const textColors = Array.from(textColorCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([hex, count]) => ({ hex, count }))
+    .slice(0, 10);
+
   return {
     dominantColors,
+    textColors,
+    surfaceColor: estimateSurfaceColor(scrape),
     fonts,
     fontSizes,
     borderRadii,

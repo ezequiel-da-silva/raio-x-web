@@ -176,10 +176,12 @@ export function UxAuditTab({
                     <span className="font-semibold text-zinc-400">Por quê:</span>{" "}
                     {card.detail.reason}
                   </p>
-                  <p className="text-emerald-300/90">
-                    <span className="font-semibold text-emerald-400">Como melhorar:</span>{" "}
-                    {card.detail.action}
-                  </p>
+                  {card.detail.action && (
+                    <p className="text-emerald-300/90">
+                      <span className="font-semibold text-emerald-400">Como melhorar:</span>{" "}
+                      {card.detail.action}
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -203,6 +205,11 @@ export function UxAuditTab({
           </div>
         </div>
 
+        {uxAudit.quick_wins.length === 0 && (
+          <p className="text-sm text-zinc-400">
+            Nenhuma melhoria rápida com evidência na captura.
+          </p>
+        )}
         <ol className="space-y-3">
           {uxAudit.quick_wins.map((win, idx) => (
             <li
