@@ -4,6 +4,9 @@ import {
 } from "@/lib/ai/client";
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
 
+// Upload de print + chamada Gemini podem ultrapassar o timeout padrão serverless
+export const maxDuration = 60;
+
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 const ALLOWED_MIME_TYPES = new Set<SupportedImageMimeType>([
   "image/jpeg",

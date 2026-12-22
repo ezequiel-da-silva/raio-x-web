@@ -2,6 +2,9 @@ import { z } from "zod";
 import { generateConsolidatedBlueprintWithGemini } from "@/lib/ai/client";
 import { AnalysisResultSchema } from "@/lib/ai/schema";
 
+// Geração do Blueprint via Gemini pode ultrapassar o timeout padrão serverless
+export const maxDuration = 60;
+
 const BlueprintRefSchema = z.object({
   url: z.string().min(1),
   title: z.string().default(""),

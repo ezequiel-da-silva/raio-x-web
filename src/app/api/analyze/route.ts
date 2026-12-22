@@ -21,6 +21,9 @@ import {
   type ScrapeResult,
 } from "@/lib/scraper/browser";
 
+// Permite até 60s de execução serverless (scraping Playwright + chamadas Gemini em sequência)
+export const maxDuration = 60;
+
 const RequestBodySchema = z.object({
   url: z.string().min(1, "Informe uma URL para análise."),
   mode: z.enum(["fold", "full"]).default("fold"),

@@ -1,4 +1,4 @@
-import { chromium } from "playwright";
+import type { Browser } from "playwright-core";
 import {
   hideOverlaysBeforeScreenshot,
   sanitizeDomInPage,
@@ -290,7 +290,15 @@ function detectBotOrLoginWall(
   return undefined;
 }
 
-async function launchBrowser() {
+function isServerlessRuntime(): boolean {
+  return Boolean(
+    process.env.VERCEL ||
+      process.env.AWS_LAMBDA_FUNCTION_NAME ||
+      process.env.AWS_EXECUTION_ENV
+  );
+}
+
+async function launchBrowser(): Promise<Browser> {
   const args = [
     "--no-sandbox",
     "--disable-setuid-sandbox",
@@ -298,12 +306,44 @@ async function launchBrowser() {
     "--disable-blink-features=AutomationControlled",
   ];
 
+  // Ambiente serverless (Vercel/AWS Lambda): o binário do Playwright completo não
+  // existe no deploy. Usamos Chromium headless-shell do @sparticuz/chromium via playwright-core.
+  if (isServerlessRuntime()) {
+    const [{ default: serverlessChromium }, playwrightCore] = await Promise.all([
+      import("@sparticuz/chromium"),
+      import("playwright-core"),
+    ]);
+
+    // Sem WebGL/SwiftShader: só precisamos de screenshots/DOM (cold start mais rápido e leve)
+    try {
+      serverlessChromium.setGraphicsMode = false;
+    } catch {
+      // Fallback silencioso para versões sem o setter
+    }
+
+    const executablePath = await serverlessChromium.executablePath();
+    const mergedArgs = Array.from(
+      new Set([...serverlessChromium.args, ...args])
+    );
+    return playwrightCore.chromium.launch({
+      args: mergedArgs,
+      executablePath,
+      headless: true,
+    });
+  }
+
+  // Ambiente local (dev/self-hosted com `npx playwright install chromium`)
+  const { chromium } = await import("playwright");
   try {
-    return await chromium.launch({ headless: true, args });
+    return (await chromium.launch({ headless: true, args })) as Browser;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (msg.includes("Executable doesn't exist")) {
-      return await chromium.launch({ headless: true, channel: "chrome", args });
+      return (await chromium.launch({
+        headless: true,
+        channel: "chrome",
+        args,
+      })) as Browser;
     }
     throw err;
   }

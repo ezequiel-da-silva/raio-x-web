@@ -10,9 +10,11 @@
   },
   "dependencies": {
     "@google/genai": "^2.32.0",
+    "@sparticuz/chromium": "147.0.0",
     "lucide-react": "^1.94.0",
     "next": "16.5.3",
     "playwright": "^1.66.0",
+    "playwright-core": "1.66.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "zod": "^4.6.7"

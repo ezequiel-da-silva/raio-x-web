@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   /* config options here */
-  serverExternalPackages: ["playwright"],
+  serverExternalPackages: ["playwright", "playwright-core", "@sparticuz/chromium"],
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {
