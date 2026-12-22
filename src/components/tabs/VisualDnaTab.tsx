@@ -10,6 +10,8 @@ import {
   getWcagLevel,
   normalizeHex,
 } from "@/utils/color";
+import { VisionFilterDefs, VisionModeSelect } from "@/components/VisionSimulator";
+import { getVisionFilter, type VisionMode } from "@/utils/colorBlindness";
 import { formatCodeSnippet } from "@/utils/formatCode";
 
 interface VisualDnaTabProps {
@@ -38,6 +40,8 @@ export function VisualDnaTab({
   isAiLoading,
 }: VisualDnaTabProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [visionMode, setVisionMode] = useState<VisionMode>("normal");
+  const visionFilter = getVisionFilter(visionMode);
 
   const formattedTailwind = useMemo(
     () =>
@@ -69,6 +73,12 @@ export function VisualDnaTab({
 
   return (
     <div className="space-y-6 animate-tab-enter">
+      {/* Simulador de daltonismo: afeta só as amostras de cor, não os códigos hex */}
+      <div className="flex justify-end">
+        <VisionFilterDefs mode={visionMode} />
+        <VisionModeSelect mode={visionMode} onChange={setVisionMode} />
+      </div>
+
       {/* Termômetro de Consistência */}
       <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -204,7 +214,7 @@ export function VisualDnaTab({
                 >
                   <div
                     className="flex h-20 w-full items-end justify-between p-2.5"
-                    style={{ backgroundColor: hex, color: textColor }}
+                    style={{ backgroundColor: hex, color: textColor, filter: visionFilter }}
                   >
                     <span className="rounded bg-black/25 px-1.5 py-0.5 text-[10px] font-semibold backdrop-blur-xs whitespace-nowrap">
                       {wcag ? `WCAG ${wcag} vs ${textColor}` : label}
@@ -341,7 +351,7 @@ export function VisualDnaTab({
                   >
                     <span
                       className="h-7 w-7 shrink-0 rounded-lg border border-white/10"
-                      style={{ backgroundColor: color.hex }}
+                      style={{ backgroundColor: color.hex, filter: visionFilter }}
                     />
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="truncate font-mono text-[11px] font-medium text-zinc-200 whitespace-nowrap">

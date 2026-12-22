@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Columns2,
+  Hand,
   Info,
   Monitor,
   MoveHorizontal,
@@ -10,6 +11,12 @@ import {
   Smartphone,
 } from "lucide-react";
 import type { CaptureInfo } from "@/lib/scraper/browser";
+import { VisionFilterDefs, VisionModeSelect } from "@/components/VisionSimulator";
+import {
+  VISION_MATRICES,
+  getVisionFilter,
+  type VisionMode,
+} from "@/utils/colorBlindness";
 
 interface BeforeAfterSliderProps {
   originalScreenshotBase64: string;
@@ -51,6 +58,56 @@ function freezeViewportUnits(html: string): string {
     );
 }
 
+/**
+ * O navegador não aplica filtros SVG da página sobre um iframe com sandbox, então o
+ * redesign recebe a matriz por postMessage e aplica o filtro no próprio documento.
+ */
+const VISION_IFRAME_SCRIPT = `<script>
+      window.addEventListener("message", function (event) {
+        if (!event.data || event.data.type !== "raiox-vision" || !document.body) return;
+        var previous = document.getElementById("raiox-vision-defs");
+        if (previous) previous.remove();
+        document.documentElement.style.filter = "";
+        if (!event.data.matrix) return;
+        var defs = document.createElement("div");
+        defs.id = "raiox-vision-defs";
+        defs.setAttribute("aria-hidden", "true");
+        defs.style.cssText = "position:absolute;width:0;height:0;overflow:hidden";
+        defs.innerHTML =
+          '<svg width="0" height="0"><filter id="raiox-vision" x="0" y="0" width="100%" height="100%" color-interpolation-filters="linearRGB"><feColorMatrix type="matrix"/></filter></svg>';
+        defs.querySelector("feColorMatrix").setAttribute("values", event.data.matrix);
+        document.body.appendChild(defs);
+        document.documentElement.style.filter = "url(#raiox-vision)";
+      });
+    </script>`;
+
+const THUMB_ZONES = [
+  { label: "Difícil", height: "25%", band: "bg-rose-500/15", text: "text-rose-200" },
+  { label: "Médio", height: "30%", band: "bg-amber-400/15", text: "text-amber-200" },
+  { label: "Fácil", height: "45%", band: "bg-emerald-500/15", text: "text-emerald-200" },
+];
+
+/** Zonas de alcance do polegar (uma mão), fixas sobre a área visível do celular. */
+function ThumbZoneOverlay() {
+  return (
+    <div className="pointer-events-none absolute inset-0 z-20">
+      {THUMB_ZONES.map((zone) => (
+        <div
+          key={zone.label}
+          style={{ height: zone.height }}
+          className={`relative w-full ${zone.band}`}
+        >
+          <span
+            className={`absolute right-2 top-2 rounded-md bg-zinc-950/80 px-1.5 py-0.5 text-[10px] font-medium ${zone.text}`}
+          >
+            {zone.label}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function BeforeAfterSlider({
   originalScreenshotBase64,
   fullPageScreenshotBase64,
@@ -72,6 +129,29 @@ export function BeforeAfterSlider({
   const [sideBySideScale, setSideBySideScale] = useState(0.45);
   const [deviceView, setDeviceView] = useState<"desktop" | "mobile">("desktop");
   const [compareLayout, setCompareLayout] = useState<"curtain" | "side-by-side">("curtain");
+
+  const [visionMode, setVisionMode] = useState<VisionMode>("normal");
+  const [showThumbZone, setShowThumbZone] = useState(false);
+  const visionFilter = getVisionFilter(visionMode);
+
+  const sendVisionMode = useCallback(
+    (iframe: HTMLIFrameElement | null) => {
+      iframe?.contentWindow?.postMessage(
+        {
+          type: "raiox-vision",
+          matrix: visionMode === "normal" ? null : VISION_MATRICES[visionMode],
+        },
+        "*"
+      );
+    },
+    [visionMode]
+  );
+
+  // Troca de modo com o iframe já aberto; na montagem, o envio acontece no onLoad
+  useEffect(() => {
+    sendVisionMode(desktopIframeRef.current);
+    sendVisionMode(mobileIframeRef.current);
+  }, [sendVisionMode]);
 
   const isScrollMode = Boolean(fullPageScreenshotBase64);
   const hasRealMobileScreenshot = Boolean(mobileScreenshotBase64);
@@ -163,6 +243,7 @@ export function BeforeAfterSlider({
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=${VIRTUAL_WIDTH}, initial-scale=1.0" />
     <script src="https://cdn.tailwindcss.com"></script>
+    ${VISION_IFRAME_SCRIPT}
     <style>
       html, body {
         margin: 0;
@@ -199,6 +280,7 @@ export function BeforeAfterSlider({
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=${MOBILE_WIDTH}, initial-scale=1.0" />
     <script src="https://cdn.tailwindcss.com"></script>
+    ${VISION_IFRAME_SCRIPT}
     <style>
       html, body {
         margin: 0;
@@ -309,6 +391,7 @@ export function BeforeAfterSlider({
 
   return (
     <div className="space-y-2.5">
+      <VisionFilterDefs mode={visionMode} />
       {/* Barra superior externa com rótulos + seletor Desktop / Mobile + porcentagem */}
       <div
         className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900/70 ${
@@ -335,7 +418,7 @@ export function BeforeAfterSlider({
           </span>
         </div>
 
-        <div className="flex w-full items-center justify-between gap-2 md:order-2 md:w-auto md:justify-center">
+        <div className="flex w-full flex-wrap items-center justify-between gap-2 md:order-2 md:w-auto md:justify-center">
           <div
             role="group"
             aria-label="Alternar visualização Desktop ou Mobile"
@@ -400,6 +483,25 @@ export function BeforeAfterSlider({
             </div>
           )}
 
+          {deviceView === "mobile" && (
+            <button
+              type="button"
+              aria-pressed={showThumbZone}
+              onClick={() => setShowThumbZone((v) => !v)}
+              title="Zonas de alcance do polegar com uma mão"
+              className={`inline-flex shrink-0 items-center gap-1 rounded-lg border bg-zinc-950 px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+                showThumbZone
+                  ? "border-indigo-500 text-indigo-200"
+                  : "border-zinc-800 text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              <Hand className="h-3 w-3" />
+              Thumb Zone
+            </button>
+          )}
+
+          <VisionModeSelect mode={visionMode} onChange={setVisionMode} />
+
           {!isSideBySide && (
             <span
               className={`shrink-0 font-mono text-zinc-400 ${
@@ -441,18 +543,24 @@ export function BeforeAfterSlider({
                   <span>{leftBadgeLabel}</span>
                   <span>390px</span>
                 </div>
-                <div className="h-[680px] w-full overflow-y-auto overflow-x-hidden">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={mobileOriginalSrc}
-                    alt={
-                      hasRealMobileScreenshot
-                        ? "Captura mobile original (390px) do site analisado"
-                        : "Captura original desktop (fallback para comparação mobile)"
-                    }
-                    draggable={false}
-                    className="block w-full h-auto"
-                  />
+                <div className="relative">
+                  <div
+                    style={{ filter: visionFilter }}
+                    className="h-[680px] w-full overflow-y-auto overflow-x-hidden"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={mobileOriginalSrc}
+                      alt={
+                        hasRealMobileScreenshot
+                          ? "Captura mobile original (390px) do site analisado"
+                          : "Captura original desktop (fallback para comparação mobile)"
+                      }
+                      draggable={false}
+                      className="block w-full h-auto"
+                    />
+                  </div>
+                  {showThumbZone && <ThumbZoneOverlay />}
                 </div>
               </div>
 
@@ -461,17 +569,22 @@ export function BeforeAfterSlider({
                   <span>{rightBadgeLabel}</span>
                   <span>390px</span>
                 </div>
-                <div
-                  style={{ backgroundColor: safeSurface }}
-                  className="h-[680px] w-full overflow-hidden"
-                >
-                  <iframe
-                    title="Prévia Mobile Lado a Lado do Redesign (390px)"
-                    sandbox="allow-scripts"
-                    srcDoc={mobileIframeSrcDoc}
+                <div className="relative">
+                  <div
                     style={{ backgroundColor: safeSurface }}
-                    className="block h-full w-full border-0"
-                  />
+                    className="h-[680px] w-full overflow-hidden"
+                  >
+                    <iframe
+                      ref={mobileIframeRef}
+                      title="Prévia Mobile Lado a Lado do Redesign (390px)"
+                      sandbox="allow-scripts"
+                    onLoad={(e) => sendVisionMode(e.currentTarget)}
+                      srcDoc={mobileIframeSrcDoc}
+                      style={{ backgroundColor: safeSurface }}
+                      className="block h-full w-full border-0"
+                    />
+                  </div>
+                  {showThumbZone && <ThumbZoneOverlay />}
                 </div>
               </div>
             </div>
@@ -508,6 +621,7 @@ export function BeforeAfterSlider({
                     ref={mobileIframeRef}
                     title="Prévia Mobile do Redesign (390px)"
                     sandbox="allow-scripts"
+                    onLoad={(e) => sendVisionMode(e.currentTarget)}
                     srcDoc={mobileIframeSrcDoc}
                     style={{ backgroundColor: safeSurface }}
                     className="block h-full w-full border-0"
@@ -518,6 +632,7 @@ export function BeforeAfterSlider({
                 <div
                   ref={scrollFrameRef}
                   onScroll={handleMobileCurtainScroll}
+                  style={{ filter: visionFilter }}
                   className="absolute inset-0 z-10 overflow-y-auto overflow-x-hidden"
                 >
                   <div
@@ -538,6 +653,7 @@ export function BeforeAfterSlider({
                   </div>
                 </div>
 
+                {showThumbZone && <ThumbZoneOverlay />}
                 {renderSliderOverlay(true)}
               </div>
             </div>
@@ -556,7 +672,10 @@ export function BeforeAfterSlider({
               <span>Original (Captura Real)</span>
               <span className="font-mono text-[10px] text-zinc-500">1440px</span>
             </div>
-            <div className="max-h-[680px] w-full overflow-y-auto overflow-x-hidden">
+            <div
+              style={{ filter: visionFilter }}
+              className="max-h-[680px] w-full overflow-y-auto overflow-x-hidden"
+            >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={desktopOriginalSrc}
@@ -587,6 +706,7 @@ export function BeforeAfterSlider({
                   ref={desktopIframeRef}
                   title="Prévia Lado a Lado do Redesign"
                   sandbox="allow-scripts"
+                  onLoad={(e) => sendVisionMode(e.currentTarget)}
                   srcDoc={desktopIframeSrcDoc}
                   style={{
                     width: `${VIRTUAL_WIDTH}px`,
@@ -629,6 +749,7 @@ export function BeforeAfterSlider({
                   ref={desktopIframeRef}
                   title="Prévia do Redesign"
                   sandbox="allow-scripts"
+                  onLoad={(e) => sendVisionMode(e.currentTarget)}
                   srcDoc={desktopIframeSrcDoc}
                   style={{
                     width: `${VIRTUAL_WIDTH}px`,
@@ -644,7 +765,10 @@ export function BeforeAfterSlider({
               {/* Camada superior recortada (Esquerda / Antes): Screenshot Original */}
               <div
                 className="absolute inset-0 pointer-events-none"
-                style={{ clipPath: `inset(0 ${100 - position}% 0 0)` }}
+                style={{
+                  clipPath: `inset(0 ${100 - position}% 0 0)`,
+                  filter: visionFilter,
+                }}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
