@@ -209,10 +209,17 @@ function classifyError(error: unknown): { code: string; message: string } {
   }
 
   if (lower.includes("executable doesn't exist") || lower.includes("playwright")) {
+    const detail = rawMessage
+      .replace(/\u001b\[[0-9;]*m/g, "")
+      .split(/\r?\n/)[0]
+      .replace(/Call log:.*$/i, "")
+      .trim()
+      .slice(0, 280);
     return {
       code: "SCRAPER_ERROR",
-      message:
-        "Erro ao iniciar o Chromium do Playwright. Execute `npx playwright install chromium` no servidor.",
+      message: detail
+        ? `Erro ao iniciar o Chromium no servidor (${detail}). Se estiver na Vercel, verifique os logs da função (aba Logs) para o erro completo.`
+        : "Erro ao iniciar o Chromium no servidor. Verifique os logs da função para o erro completo.",
     };
   }
 
@@ -522,7 +529,8 @@ export async function POST(request: Request): Promise<Response> {
 
         send("ai_complete", { ...aiResult, modelUsed });
       } catch (error) {
-        // 5. event: error
+        // 5. event: error (log completo nos logs do servidor/Vercel para diagnóstico)
+        console.error("[Analyze] Erro no pipeline:", error);
         send("error", classifyError(error));
       } finally {
         controller.close();

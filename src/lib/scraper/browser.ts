@@ -309,6 +309,9 @@ async function launchBrowser(): Promise<Browser> {
   // Ambiente serverless (Vercel/AWS Lambda): o binário do Playwright completo não
   // existe no deploy. Usamos Chromium headless-shell do @sparticuz/chromium via playwright-core.
   if (isServerlessRuntime()) {
+    console.log(
+      `[Scraper] Runtime serverless detectado (VERCEL=${process.env.VERCEL ?? ""}) — usando @sparticuz/chromium`
+    );
     const [{ default: serverlessChromium }, playwrightCore] = await Promise.all([
       import("@sparticuz/chromium"),
       import("playwright-core"),
@@ -322,14 +325,20 @@ async function launchBrowser(): Promise<Browser> {
     }
 
     const executablePath = await serverlessChromium.executablePath();
+    console.log(`[Scraper] Chromium serverless extraído em: ${executablePath}`);
     const mergedArgs = Array.from(
       new Set([...serverlessChromium.args, ...args])
     );
-    return playwrightCore.chromium.launch({
-      args: mergedArgs,
-      executablePath,
-      headless: true,
-    });
+    try {
+      return await playwrightCore.chromium.launch({
+        args: mergedArgs,
+        executablePath,
+        headless: true,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(`Falha ao iniciar Chromium serverless: ${msg}`);
+    }
   }
 
   // Ambiente local (dev/self-hosted com `npx playwright install chromium`)
