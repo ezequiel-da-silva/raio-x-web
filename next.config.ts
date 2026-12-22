@@ -6,7 +6,11 @@ const nextConfig: NextConfig = {
   // Os binários do Chromium serverless (bin/*.br) são carregados em runtime por
   // caminho calculado — o trace estático não os captura sozinho.
   outputFileTracingIncludes: {
-    "/api/analyze": ["./node_modules/@sparticuz/chromium/bin/**/*"],
+    "/api/analyze": [
+      "./node_modules/@sparticuz/chromium/bin/**/*",
+      "./node_modules/playwright-core/browsers.json",
+      "./node_modules/playwright-core/lib/**/*",
+    ],
   },
   cacheComponents: true,
   partialPrefetching: true,
