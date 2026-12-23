@@ -25,9 +25,14 @@ export interface SavedAnalysis {
   result: AnalysisResult;
 }
 
-/** Análise em que só o HTML do Redesign ficou pendente. */
-export function isPartialAnalysis(result: Pick<AnalysisResult, "redesign_hero">): boolean {
-  return !result.redesign_hero.html_tailwind.trim();
+/** Análise em que o Redesign, ou alguma parte dele, ficou pendente. */
+export function isPartialAnalysis(
+  result: Pick<AnalysisResult, "redesign_hero" | "redesign_parts">
+): boolean {
+  return (
+    !result.redesign_hero.html_tailwind.trim() ||
+    Boolean(result.redesign_parts?.some((part) => !part.html.trim()))
+  );
 }
 
 export type SaveAnalysisInput = Omit<SavedAnalysis, "id" | "createdAt"> & {
@@ -165,6 +170,43 @@ export async function saveAnalysis(
     return entry;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Atualiza só o resultado de um item existente. Retorna false se ele foi excluído: leitura e
+ * escrita ficam na mesma transação para que uma exclusão simultânea não seja desfeita.
+ */
+export async function updateAnalysisResult(
+  id: string,
+  result: AnalysisResult
+): Promise<boolean> {
+  if (!isIndexedDbAvailable()) return false;
+
+  try {
+    const db = await openDatabase();
+    return await new Promise<boolean>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const store = tx.objectStore(STORE_NAME);
+      const request = store.get(id) as IDBRequest<SavedAnalysis | undefined>;
+      let wasFound = false;
+
+      request.onsuccess = () => {
+        if (!request.result) return;
+        wasFound = true;
+        store.put({ ...request.result, result });
+      };
+      tx.oncomplete = () => {
+        db.close();
+        resolve(wasFound);
+      };
+      tx.onabort = () => {
+        db.close();
+        reject(tx.error ?? new Error("Transação do IndexedDB abortada."));
+      };
+    });
+  } catch {
+    return false;
   }
 }
 

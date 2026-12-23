@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { REDESIGN_PART_LIMITS } from "@/lib/redesign/limits";
 
 export const PageTypeSchema = z.enum([
   "homepage",
@@ -29,6 +30,12 @@ export const MicrocopySuggestionSchema = z.object({
 export const ScoreDetailSchema = z.object({
   reason: z.string().min(1),
   action: z.string().optional(),
+});
+
+/** Trecho do Redesign com até 2 blocos do wireframe. `html` vazio = ainda não gerado. */
+export const RedesignPartSchema = z.object({
+  block_indexes: z.array(z.number().int().min(0)).min(1).max(2),
+  html: z.string(),
 });
 
 export const AnalysisResultSchema = z.object({
@@ -73,14 +80,77 @@ export const AnalysisResultSchema = z.object({
     html_tailwind: z.string().min(1),
     design_rationale: z.string().min(1),
   }),
+  redesign_parts: z.array(RedesignPartSchema).optional(),
 });
 
-export const StructuralAnalysisSchema = AnalysisResultSchema.omit({
+/** Schema enviado ao Gemini: as partes são controladas pelo navegador, não pela IA. */
+export const GeminiAnalysisSchema = AnalysisResultSchema.omit({ redesign_parts: true });
+
+export const StructuralAnalysisSchema = GeminiAnalysisSchema.omit({
   redesign_hero: true,
 }).extend({
   redesign_hero: z.object({
     design_rationale: z.string().min(1),
   }),
+});
+
+const shortText = z.string().max(REDESIGN_PART_LIMITS.shortText);
+
+export const RedesignPartRequestSchema = z.object({
+  page: z.object({
+    url: z.string().max(REDESIGN_PART_LIMITS.url),
+    title: shortText,
+    niche: shortText,
+    page_type: PageTypeSchema,
+    tone: shortText,
+    rationale: z.string().max(REDESIGN_PART_LIMITS.longText),
+  }),
+  style: z.object({
+    palette: z.object({
+      primary: z.string().max(40),
+      secondary: z.string().max(40),
+      surface: z.string().max(40),
+      text: z.string().max(40),
+      accent: z.string().max(40),
+    }),
+    fonts: z.array(shortText).max(4),
+    border_radii: z.array(z.string().max(40)).max(6),
+  }),
+  part: z
+    .object({
+      number: z.number().int().min(1).max(50),
+      total: z.number().int().min(1).max(50),
+      previous_label: shortText.optional(),
+      next_label: shortText.optional(),
+      blocks: z
+        .array(
+          z.object({
+            label: shortText,
+            purpose: z.string().max(REDESIGN_PART_LIMITS.longText),
+            is_captured: z.boolean(),
+            images: z
+              .array(
+                z.object({
+                  url: z.string().max(REDESIGN_PART_LIMITS.url).regex(/^https?:\/\//i),
+                  alt: shortText,
+                })
+              )
+              .max(REDESIGN_PART_LIMITS.imagesPerBlock),
+          })
+        )
+        .min(1)
+        .max(2),
+    })
+    .refine((part) => part.number <= part.total, "Parte fora do intervalo."),
+  has_logo: z.boolean(),
+  /** Recorte JPEG em base64; ausente quando os blocos estão fora da captura. */
+  crop: z
+    .string()
+    .max(REDESIGN_PART_LIMITS.cropBase64)
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/)
+    .optional(),
+  /** HTML da primeira parte, usado só como referência de estilo. */
+  style_reference: z.string().max(REDESIGN_PART_LIMITS.styleReference).optional(),
 });
 
 export const BlueprintWireframeBlockSchema = z.object({
@@ -112,6 +182,8 @@ export const ConsolidatedBlueprintSchema = z.object({
 });
 
 export type AnalysisResult = z.infer<typeof AnalysisResultSchema>;
+export type RedesignPart = z.infer<typeof RedesignPartSchema>;
+export type RedesignPartRequest = z.infer<typeof RedesignPartRequestSchema>;
 export type StructuralAnalysisResult = z.infer<typeof StructuralAnalysisSchema>;
 export type ConsolidatedBlueprint = z.infer<typeof ConsolidatedBlueprintSchema>;
 export type WireframeBlock = z.infer<typeof WireframeBlockSchema>;

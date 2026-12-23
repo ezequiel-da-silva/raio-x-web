@@ -32,11 +32,13 @@ import {
   clearHistory,
   deleteAnalysis,
   generateId,
-  isPartialAnalysis,
   listAnalyses,
   saveAnalysis,
+  updateAnalysisResult,
   type SavedAnalysis,
 } from "@/lib/storage/history";
+import { getRedesignParts } from "@/lib/redesign/parts";
+import { useRedesignQueue, type RedesignQueueStatus } from "@/hooks/useRedesignQueue";
 import {
   UrlInputBar,
   type AnalysisMode,
@@ -75,6 +77,22 @@ const TABS: { id: TabId; label: string; shortLabel: string; icon: typeof Palette
 ];
 
 const UNDO_NOTICE_MS = 8_000;
+
+/** Texto para leitores de tela. A contagem regressiva fica de fora para não repetir a cada segundo. */
+function describeQueueStatus(status: RedesignQueueStatus): string {
+  switch (status.kind) {
+    case "generating":
+      return `Gerando parte ${status.partNumber} de ${status.total} do Redesign: ${status.label}.`;
+    case "waiting":
+      return `Limite por minuto do Gemini atingido. O Redesign continua em cerca de ${status.waitSeconds} segundos.`;
+    case "stopped":
+      return `Redesign interrompido. ${status.reason}`;
+    case "done":
+      return `Redesign completo: ${status.total} de ${status.total} partes prontas.`;
+    case "idle":
+      return "";
+  }
+}
 
 function buildSingleAnalysisMarkdown(
   screenshotData: ScreenshotPayload,
@@ -207,7 +225,9 @@ export default function HomePage() {
   const activeRunModeRef = useRef<AnalysisMode>("fold");
   // Item do Histórico da análise em tela: a nova tentativa atualiza o mesmo registro
   const savedEntryRef = useRef<{ id: string; createdAt: string } | null>(null);
-  const pendingPartialRef = useRef<AnalysisResult | null>(null);
+  // Resultado mais recente de cada item cujo Redesign avançou nesta sessão. A lista do
+  // Histórico pode estar um passo atrás, e um item excluído ainda pode ser restaurado
+  const latestResultsRef = useRef(new Map<string, AnalysisResult>());
   const hasFinalEventRef = useRef(false);
 
   // Incrementa a cada resultado pronto, para rolar até as abas depois da renderização
@@ -273,15 +293,23 @@ export default function HomePage() {
     stage === "deterministic" ||
     stage === "analyzing_ai";
 
+  const {
+    status: queueStatus,
+    start: startRedesignQueue,
+    stop: stopRedesignQueue,
+    reset: resetRedesignQueue,
+  } = useRedesignQueue();
+
   const handleCancel = useCallback(() => {
+    resetRedesignQueue();
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     setStage("idle");
     setStatusMessage("");
-  }, []);
+  }, [resetRedesignQueue]);
 
   const saveCurrentRun = useCallback(
-    (result: AnalysisResult) => {
+    async (result: AnalysisResult) => {
       const shot = latestScreenshotRef.current;
       // Páginas com aviso de login ou anti-bot não vão para o Histórico
       if (!shot || shot.warning) return;
@@ -291,7 +319,7 @@ export default function HomePage() {
         createdAt: new Date().toISOString(),
       };
       savedEntryRef.current = entry;
-      void saveAnalysis({
+      await saveAnalysis({
         ...entry,
         url: shot.finalUrl,
         title: shot.title || shot.finalUrl,
@@ -305,9 +333,39 @@ export default function HomePage() {
         accessibility: shot.accessibility,
         deterministic: latestDeterministicRef.current ?? undefined,
         result,
-      }).then(() => refreshHistory());
+      });
+      await refreshHistory();
     },
     [refreshHistory]
+  );
+
+  const generateRedesignParts = useCallback(
+    (result: AnalysisResult, initialSave?: Promise<void>) => {
+      const shot = latestScreenshotRef.current;
+      if (!shot) return;
+      const savedId = savedEntryRef.current?.id;
+
+      startRedesignQueue({
+        result,
+        source: {
+          url: shot.finalUrl,
+          title: shot.title,
+          fullPageScreenshot: shot.fullPageScreenshot,
+          assets: shot.assets,
+          captureInfo: shot.captureInfo,
+          deterministic: latestDeterministicRef.current,
+        },
+        onPartReady: async (updated) => {
+          setAiResult(updated);
+          if (!savedId) return;
+          latestResultsRef.current.set(savedId, updated);
+          await initialSave;
+          // Não recria o item se ele tiver sido excluído durante a geração
+          if (await updateAnalysisResult(savedId, updated)) await refreshHistory();
+        },
+      });
+    },
+    [refreshHistory, startRedesignQueue]
   );
 
   const handleRunFailure = useCallback(
@@ -315,15 +373,11 @@ export default function HomePage() {
       setStage("error");
       setErrorMessage(message);
       setStatusMessage(message);
-      if (pendingPartialRef.current) {
-        saveCurrentRun(pendingPartialRef.current);
-        pendingPartialRef.current = null;
-      }
       if (latestDeterministicRef.current) {
         setActiveTab("visual_dna");
       }
     },
-    [saveCurrentRun]
+    []
   );
 
   const handleSseBlock = useCallback((rawBlock: string) => {
@@ -376,15 +430,20 @@ export default function HomePage() {
       setStage("deterministic");
       setStatusMessage("DNA local extraído. Iniciando análise multimodal com Gemini...");
     } else if (eventName === "ai_analysis_complete") {
+      // Evento final do modo Completa: o Redesign segue em partes, com a tela já liberada
+      hasFinalEventRef.current = true;
       const fullPayload = payload as AnalysisResult & { modelUsed?: string };
-      const { modelUsed: used, ...partialData } = fullPayload;
-      setAiResult(partialData);
-      pendingPartialRef.current = partialData;
-      if (used) setModelUsed(used);
-      setStage("analyzing_ai");
+      const { modelUsed: used, ...structural } = fullPayload;
+      const data = { ...structural, redesign_parts: getRedesignParts(structural) };
+      setAiResult(data);
+      setModelUsed(used ?? null);
+      setActiveTab("redesign");
+      setStage("complete");
+      setStatusMessage("DNA Visual, Wireframe e Auditoria UX prontos.");
+      setResultsReadyCount((n) => n + 1);
+      generateRedesignParts(data, saveCurrentRun(data));
     } else if (eventName === "ai_complete") {
       hasFinalEventRef.current = true;
-      pendingPartialRef.current = null;
       const fullPayload = payload as AnalysisResult & { modelUsed?: string };
       const { modelUsed: used, ...data } = fullPayload;
       setAiResult(data);
@@ -398,19 +457,20 @@ export default function HomePage() {
       );
 
       setResultsReadyCount((n) => n + 1);
-      saveCurrentRun(data);
+      void saveCurrentRun(data);
     } else if (eventName === "error") {
       const data = payload as { message?: string };
       hasFinalEventRef.current = true;
       handleRunFailure(data.message || "Falha ao analisar a URL informada.");
     }
     },
-    [handleRunFailure, saveCurrentRun]
+    [generateRedesignParts, handleRunFailure, saveCurrentRun]
   );
 
   const handleAnalyze = useCallback(
     async (url: string, options?: { reuseScrape?: boolean }) => {
       const reuseScrape = Boolean(options?.reuseScrape);
+      resetRedesignQueue();
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -418,7 +478,6 @@ export default function HomePage() {
       // A nova tentativa mantém o modo da análise em tela, não o selecionado agora
       const runMode = reuseScrape ? activeRunModeRef.current : mode;
       activeRunModeRef.current = runMode;
-      pendingPartialRef.current = null;
       hasFinalEventRef.current = false;
       setComparePair(null);
       setErrorMessage(null);
@@ -443,7 +502,7 @@ export default function HomePage() {
         const response = await fetch("/api/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url, mode: runMode, reuseScrape }),
+          body: JSON.stringify({ url, mode: runMode }),
           signal: controller.signal,
         });
 
@@ -491,7 +550,7 @@ export default function HomePage() {
         }
       }
     },
-    [handleRunFailure, handleSseBlock, mode]
+    [handleRunFailure, handleSseBlock, mode, resetRedesignQueue]
   );
 
   const handleUploadImage = useCallback(
@@ -513,12 +572,12 @@ export default function HomePage() {
         return;
       }
 
+      resetRedesignQueue();
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
       savedEntryRef.current = null;
-      pendingPartialRef.current = null;
       setComparePair(null);
       setErrorMessage(null);
       setDeterministic(null);
@@ -603,11 +662,12 @@ export default function HomePage() {
         }
       }
     },
-    [refreshHistory]
+    [refreshHistory, resetRedesignQueue]
   );
 
   const handleOpenSavedAnalysis = useCallback((saved: SavedAnalysis) => {
-    // Evita que uma análise em andamento sobrescreva o item aberto
+    // Evita que uma análise ou um Redesign em andamento sobrescreva o item aberto
+    resetRedesignQueue();
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
 
@@ -623,7 +683,6 @@ export default function HomePage() {
       finalUrl: saved.url,
     };
     savedEntryRef.current = { id: saved.id, createdAt: saved.createdAt };
-    pendingPartialRef.current = null;
     latestScreenshotRef.current = savedScreenshot;
     latestDeterministicRef.current = saved.deterministic ?? null;
     if (saved.mode !== "upload") activeRunModeRef.current = saved.mode;
@@ -632,7 +691,7 @@ export default function HomePage() {
     setErrorMessage(null);
     setScreenshotData(savedScreenshot);
     setDeterministic(saved.deterministic ?? null);
-    setAiResult(saved.result);
+    setAiResult(latestResultsRef.current.get(saved.id) ?? saved.result);
     if (previewScrollRef.current) {
       previewScrollRef.current.scrollTop = 0;
     }
@@ -641,7 +700,11 @@ export default function HomePage() {
     setStatusMessage("Análise carregada do histórico local.");
     setResultsReadyCount((n) => n + 1);
     setIsHistoryOpen(false);
-  }, []);
+  }, [resetRedesignQueue]);
+
+  const handleContinueRedesign = useCallback(() => {
+    if (aiResult) generateRedesignParts(aiResult);
+  }, [aiResult, generateRedesignParts]);
 
   const handleDeleteSavedAnalysis = useCallback(
     async (id: string) => {
@@ -659,7 +722,12 @@ export default function HomePage() {
 
   const handleUndoDelete = useCallback(
     async (item: SavedAnalysis) => {
-      const restored = await saveAnalysis(item);
+      const latest = () => latestResultsRef.current.get(item.id);
+      const result = latest() ?? item.result;
+      const restored = await saveAnalysis({ ...item, result });
+      // Parte concluída enquanto o item era regravado
+      const newer = latest();
+      if (restored && newer && newer !== result) await updateAnalysisResult(item.id, newer);
       setUndoNotice(restored ? null : { item, hasFailed: true });
       await refreshHistory();
     },
@@ -668,6 +736,7 @@ export default function HomePage() {
 
   const handleClearAllHistory = useCallback(async () => {
     await clearHistory();
+    latestResultsRef.current.clear();
     setUndoNotice(null);
     setSelectedCompareIds([]);
     setComparePair(null);
@@ -691,9 +760,10 @@ export default function HomePage() {
     const itemA = history.find((h) => h.id === selectedCompareIds[0]);
     const itemB = history.find((h) => h.id === selectedCompareIds[1]);
     if (!itemA || !itemB) return;
+    stopRedesignQueue("A geração parou quando você abriu a comparação.");
     setComparePair([itemA, itemB]);
     setIsHistoryOpen(false);
-  }, [history, selectedCompareIds]);
+  }, [history, selectedCompareIds, stopRedesignQueue]);
 
   const handleBannerFileChange = useCallback(
     (e: ChangeEvent<HTMLInputElement>) => {
@@ -705,7 +775,6 @@ export default function HomePage() {
     [handleUploadImage, screenshotData?.finalUrl]
   );
 
-  const isRedesignPending = Boolean(aiResult && isPartialAnalysis(aiResult));
   const hasAnyResults = Boolean(screenshotData || deterministic || aiResult);
 
   return (
@@ -713,6 +782,9 @@ export default function HomePage() {
       {/* Sempre montada: o painel de progresso some ao concluir e não anunciaria o resultado */}
       <p className="sr-only" aria-live="polite">
         {statusMessage}
+      </p>
+      <p className="sr-only" aria-live="polite">
+        {describeQueueStatus(queueStatus)}
       </p>
 
       {/* Header */}
@@ -776,32 +848,7 @@ export default function HomePage() {
         </section>
 
         {/* Alerta de erro */}
-        {errorMessage && isRedesignPending && (
-          <div className="mx-auto max-w-3xl flex items-start gap-3 rounded-2xl border border-amber-500/30 bg-amber-950/25 p-4 text-sm text-amber-200">
-            <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400 mt-0.5" />
-            <div className="flex-1 space-y-1.5">
-              <p className="font-semibold text-amber-100">Só o Redesign não foi gerado</p>
-              <p className="text-xs sm:text-sm text-amber-200/90">
-                {errorMessage} DNA Visual, Wireframe e Auditoria UX estão prontos abaixo.
-              </p>
-              <p className="text-xs text-amber-200/75">
-                Depois de cerca de 5 minutos, a captura e a análise podem ser refeitas.
-              </p>
-              {screenshotData?.finalUrl && !isLoading && (
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={() => handleAnalyze(screenshotData.finalUrl, { reuseScrape: true })}
-                    className="min-h-10 md:min-h-0 inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/25 cursor-pointer"
-                  >
-                    Tentar gerar apenas o Redesign
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-        {errorMessage && !isRedesignPending && (
+        {errorMessage && (
           <div className="mx-auto max-w-3xl flex items-start gap-3 rounded-2xl border border-rose-500/30 bg-rose-950/25 p-4 text-sm text-rose-200">
             <AlertTriangle className="h-5 w-5 shrink-0 text-rose-400 mt-0.5" />
             <div className="flex-1 space-y-1.5">
@@ -1069,7 +1116,10 @@ export default function HomePage() {
                     screenshotMimeType={screenshotData?.mimeType}
                     captureInfo={screenshotData?.captureInfo}
                     surfaceColor={aiResult?.visual_dna.palette.surface}
-                    redesignHero={aiResult?.redesign_hero}
+                    result={aiResult}
+                    queueStatus={queueStatus}
+                    onStopQueue={() => stopRedesignQueue("Você parou a geração.")}
+                    onContinueQueue={handleContinueRedesign}
                     isAiLoading={isLoading}
                     partialError={errorMessage}
                     onRetryRedesign={

@@ -30,7 +30,6 @@ interface BeforeAfterSliderProps {
 
 const VIRTUAL_WIDTH = 1440;
 const HERO_VIRTUAL_HEIGHT = 900;
-const FULL_VIRTUAL_HEIGHT = 3600; // usado até o iframe informar a altura real
 const MAX_VIRTUAL_HEIGHT = 20_000;
 const MOBILE_WIDTH = 390;
 const MOBILE_HERO_HEIGHT = 680;
@@ -122,7 +121,9 @@ export function BeforeAfterSlider({
   const sideBySideRef = useRef<HTMLDivElement>(null);
   const mobileIframeRef = useRef<HTMLIFrameElement>(null);
   const desktopIframeRef = useRef<HTMLIFrameElement>(null);
-  const [measured, setMeasured] = useState<{ html: string; height: number } | null>(null);
+  // Começa com uma tela e mantém a última altura até o iframe medir a nova, para a prévia
+  // crescer a cada parte do redesign sem encolher antes
+  const [measuredHeight, setMeasuredHeight] = useState(HERO_VIRTUAL_HEIGHT);
   const [position, setPosition] = useState(50);
   const [isDragging, setIsDragging] = useState(false);
   const [scale, setScale] = useState(1);
@@ -160,14 +161,12 @@ export function BeforeAfterSlider({
     (deviceView === "mobile" && (isScrollMode || hasRealMobileScreenshot));
   const isSideBySide = canToggleLayout && compareLayout === "side-by-side";
   const isDesktopSideBySide = deviceView === "desktop" && isSideBySide;
-  const measuredHeight =
-    measured?.html === redesignHtmlTailwind ? measured.height : FULL_VIRTUAL_HEIGHT;
   const virtualHeight = isScrollMode ? measuredHeight : HERO_VIRTUAL_HEIGHT;
   const safeSurface = sanitizeCssColor(surfaceColor);
 
-  const handleMobileCurtainScroll = useCallback(
-    (e: React.UIEvent<HTMLDivElement>) => {
-      const el = e.currentTarget;
+  const syncMobileScroll = useCallback(
+    (el: HTMLDivElement | null) => {
+      if (!el) return;
       const maxScroll = el.scrollHeight - el.clientHeight;
       const ratio = maxScroll > 0 ? Math.min(1, Math.max(0, el.scrollTop / maxScroll)) : 0;
       mobileIframeRef.current?.contentWindow?.postMessage(
@@ -189,14 +188,11 @@ export function BeforeAfterSlider({
       }
       const height = Math.ceil(Number(event.data.height));
       if (!Number.isFinite(height) || height < 200) return;
-      setMeasured({
-        html: redesignHtmlTailwind,
-        height: Math.min(MAX_VIRTUAL_HEIGHT, height),
-      });
+      setMeasuredHeight(Math.min(MAX_VIRTUAL_HEIGHT, height));
     };
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [redesignHtmlTailwind]);
+  }, []);
 
   useEffect(() => {
     if (deviceView !== "desktop" || isSideBySide) return;
@@ -256,11 +252,16 @@ export function BeforeAfterSlider({
     </style>
     <script>
       document.addEventListener("DOMContentLoaded", function () {
+        var timer;
+        // Espera a altura assentar: antes de o Tailwind aplicar os estilos ela oscila
         var report = function () {
-          parent.postMessage(
-            { type: "raiox-redesign-height", height: document.body.offsetHeight },
-            "*"
-          );
+          clearTimeout(timer);
+          timer = setTimeout(function () {
+            parent.postMessage(
+              { type: "raiox-redesign-height", height: document.body.offsetHeight },
+              "*"
+            );
+          }, 150);
         };
         new ResizeObserver(report).observe(document.body);
         window.addEventListener("load", report);
@@ -619,7 +620,10 @@ export function BeforeAfterSlider({
                     ref={mobileIframeRef}
                     title="Prévia Mobile do Redesign (390px)"
                     sandbox="allow-scripts"
-                    onLoad={(e) => sendVisionMode(e.currentTarget)}
+                    onLoad={(e) => {
+                      sendVisionMode(e.currentTarget);
+                      syncMobileScroll(scrollFrameRef.current);
+                    }}
                     srcDoc={mobileIframeSrcDoc}
                     style={{ backgroundColor: safeSurface }}
                     className="block h-full w-full border-0"
@@ -629,7 +633,7 @@ export function BeforeAfterSlider({
                 {/* Camada superior rolável (Esquerda / Antes): captura real em altura natural + driver de scroll */}
                 <div
                   ref={scrollFrameRef}
-                  onScroll={handleMobileCurtainScroll}
+                  onScroll={(e) => syncMobileScroll(e.currentTarget)}
                   style={{ filter: visionFilter }}
                   className="absolute inset-0 z-10 overflow-y-auto overflow-x-hidden"
                 >

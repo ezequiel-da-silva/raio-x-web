@@ -39,6 +39,8 @@ interface OpenTag {
 
 interface HtmlScan {
   openTags: OpenTag[];
+  /** Fechamentos sem abertura correspondente, como intervalos [início, fim). */
+  strayClosings: Array<[number, number]>;
   /** Posição da tag ou comentário que ficou sem fechamento, quando houver. */
   incompleteAt: number | null;
 }
@@ -46,6 +48,7 @@ interface HtmlScan {
 /** Percorre o HTML respeitando aspas (classes Tailwind podem conter ">"). */
 function scanHtml(html: string): HtmlScan {
   const openTags: OpenTag[] = [];
+  const strayClosings: Array<[number, number]> = [];
   let i = 0;
 
   while (i < html.length) {
@@ -54,13 +57,13 @@ function scanHtml(html: string): HtmlScan {
 
     if (html.startsWith("<!--", start)) {
       const end = html.indexOf("-->", start + 4);
-      if (end === -1) return { openTags, incompleteAt: start };
+      if (end === -1) return { openTags, strayClosings, incompleteAt: start };
       i = end + 3;
       continue;
     }
 
     const next = html[start + 1];
-    if (next === undefined) return { openTags, incompleteAt: start };
+    if (next === undefined) return { openTags, strayClosings, incompleteAt: start };
     if (!/[a-zA-Z/!]/.test(next)) {
       i = start + 1;
       continue;
@@ -79,7 +82,7 @@ function scanHtml(html: string): HtmlScan {
         break;
       }
     }
-    if (end === -1) return { openTags, incompleteAt: start };
+    if (end === -1) return { openTags, strayClosings, incompleteAt: start };
 
     const tag = html.slice(start, end + 1);
     const match = tag.match(/^<(\/?)([a-zA-Z][\w-]*)/);
@@ -90,6 +93,7 @@ function scanHtml(html: string): HtmlScan {
     if (match[1]) {
       const openIdx = openTags.map((t) => t.name).lastIndexOf(name);
       if (openIdx !== -1) openTags.length = openIdx;
+      else strayClosings.push([start, end + 1]);
       continue;
     }
 
@@ -98,10 +102,10 @@ function scanHtml(html: string): HtmlScan {
     if (!VOID_TAGS.has(name) && !isSelfClosed) openTags.push({ name, start });
   }
 
-  return { openTags, incompleteAt: null };
+  return { openTags, strayClosings, incompleteAt: null };
 }
 
-function hasVisibleContent(fragment: string): boolean {
+export function hasVisibleContent(fragment: string): boolean {
   if (/<(img|svg|input|video|iframe)\b/i.test(fragment)) return true;
   return (
     fragment
@@ -130,7 +134,8 @@ function getSiteName(title: string, url: string): string {
 }
 
 export interface RepairRedesignOptions {
-  finishReason: string | null;
+  /** Só a última parte precisa terminar com footer. */
+  isLastPart: boolean;
   title: string;
   url: string;
   hasLogo: boolean;
@@ -155,27 +160,27 @@ function buildFallbackFooter(options: RepairRedesignOptions): string {
 }
 
 /**
- * Fecha um redesign interrompido pelo limite de tokens: remove a tag incompleta e
- * os contêineres vazios do final, fecha as tags abertas e garante um footer.
- * Deve rodar antes de `injectLogoUrl`.
+ * Deixa uma parte do redesign autocontida, para que ela não quebre as seguintes: remove
+ * fechamentos sobrando, a tag incompleta e os contêineres vazios do final, fecha as tags
+ * abertas e, na última parte, garante um footer. Deve rodar antes de `injectLogoUrl`.
  */
-export function repairRedesignHtml(
+export function repairRedesignPart(
   rawHtml: string,
   options: RepairRedesignOptions
 ): { html: string; repaired: boolean } {
-  const initialScan = scanHtml(rawHtml);
-  const isTruncated =
-    options.finishReason === "MAX_TOKENS" ||
-    initialScan.incompleteAt !== null ||
-    !/<\/footer\s*>/i.test(rawHtml);
+  const { strayClosings } = scanHtml(rawHtml);
+  let html = rawHtml;
+  for (const [start, end] of [...strayClosings].reverse()) {
+    html = html.slice(0, start) + html.slice(end);
+  }
 
-  if (!isTruncated) return { html: rawHtml, repaired: false };
+  const { openTags, incompleteAt } = scanHtml(html);
+  const needsFooter = options.isLastPart && !/<\/footer\s*>/i.test(html);
+  if (openTags.length === 0 && incompleteAt === null && !needsFooter) {
+    return { html, repaired: strayClosings.length > 0 };
+  }
 
-  let html =
-    initialScan.incompleteAt !== null
-      ? rawHtml.slice(0, initialScan.incompleteAt)
-      : rawHtml;
-  const openTags = [...initialScan.openTags];
+  if (incompleteAt !== null) html = html.slice(0, incompleteAt);
 
   while (openTags.length > 1) {
     const innermost = openTags[openTags.length - 1];
@@ -191,7 +196,9 @@ export function repairRedesignHtml(
   const rootTag = keepsRootOpen ? openTags.shift() : undefined;
   for (const tag of openTags.reverse()) html += `</${tag.name}>`;
 
-  if (!/<\/footer\s*>/i.test(html)) html += buildFallbackFooter(options);
+  if (options.isLastPart && !/<\/footer\s*>/i.test(html)) {
+    html += buildFallbackFooter(options);
+  }
   if (rootTag) html += `\n</${rootTag.name}>`;
 
   return { html, repaired: true };

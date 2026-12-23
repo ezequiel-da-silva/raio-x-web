@@ -6,12 +6,19 @@ import {
   Check,
   Code2,
   Copy,
+  Loader2,
+  Play,
   RefreshCw,
   Sparkles,
+  Square,
+  Timer,
   Wand2,
 } from "lucide-react";
 import type { AnalysisResult } from "@/lib/ai/schema";
 import type { CaptureInfo } from "@/lib/scraper/browser";
+import type { RedesignQueueStatus } from "@/hooks/useRedesignQueue";
+import { getRedesignProgress } from "@/lib/redesign/parts";
+import { isPartialAnalysis } from "@/lib/storage/history";
 import { BeforeAfterSlider } from "@/components/BeforeAfterSlider";
 import { formatCodeSnippet } from "@/utils/formatCode";
 
@@ -22,10 +29,96 @@ interface RedesignTabProps {
   screenshotMimeType?: string;
   captureInfo?: CaptureInfo;
   surfaceColor?: string;
-  redesignHero?: AnalysisResult["redesign_hero"];
+  result?: AnalysisResult | null;
+  queueStatus: RedesignQueueStatus;
+  onStopQueue: () => void;
+  onContinueQueue: () => void;
   isAiLoading?: boolean;
   partialError?: string | null;
   onRetryRedesign?: () => void;
+}
+
+interface RedesignProgressProps {
+  progress: { done: number; total: number };
+  status: RedesignQueueStatus;
+  onStop: () => void;
+  onContinue: () => void;
+}
+
+/** Andamento das partes. O anúncio para leitores de tela fica em `page.tsx`. */
+function RedesignProgress({ progress, status, onStop, onContinue }: RedesignProgressProps) {
+  const { done, total } = progress;
+  const isGenerating = status.kind === "generating";
+  const isWaiting = status.kind === "waiting";
+  const isRunning = isGenerating || isWaiting;
+  const Icon = isGenerating ? Loader2 : isWaiting ? Timer : AlertTriangle;
+
+  let title = `Redesign com ${done} de ${total} partes prontas`;
+  let detail = "As partes prontas estão salvas e não serão geradas de novo.";
+  if (isGenerating) {
+    title = `Gerando parte ${status.partNumber} de ${status.total}: ${status.label}`;
+    detail = "Mantenha esta aba aberta. As outras abas de resultado já podem ser usadas.";
+  } else if (isWaiting) {
+    title = `Limite por minuto do Gemini atingido. Continuando em ${status.secondsLeft}s.`;
+    detail = `Falta a parte ${status.partNumber} de ${status.total}: ${status.label}`;
+  } else if (status.kind === "stopped") {
+    detail = status.reason;
+  } else if (done === 0) {
+    detail = "DNA Visual, Wireframe e Auditoria UX já estão prontos. Falta só o Redesign.";
+  }
+
+  return (
+    <div
+      className={`rounded-2xl border p-4 sm:p-5 space-y-3.5 ${
+        isGenerating
+          ? "border-indigo-500/30 bg-indigo-950/20"
+          : "border-amber-500/30 bg-amber-950/20"
+      }`}
+    >
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex min-w-0 items-start gap-3">
+          <Icon
+            className={`mt-0.5 h-4 w-4 shrink-0 ${
+              isGenerating ? "animate-spin text-indigo-400" : "text-amber-400"
+            }`}
+          />
+          <div className="min-w-0 space-y-1">
+            <p className="break-words text-sm font-semibold tabular-nums text-zinc-100">
+              {title}
+            </p>
+            <p className="break-words text-xs text-zinc-300">{detail}</p>
+          </div>
+        </div>
+        {/* Um só botão, para o foco do teclado não se perder ao parar ou continuar */}
+        <button
+          type="button"
+          onClick={isRunning ? onStop : onContinue}
+          className={`min-h-10 md:min-h-0 inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition cursor-pointer ${
+            isRunning
+              ? "border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+              : "border-indigo-500 bg-indigo-600 text-white hover:bg-indigo-500"
+          }`}
+        >
+          {isRunning ? <Square className="h-3 w-3" /> : <Play className="h-3.5 w-3.5" />}
+          {isRunning ? "Parar" : "Continuar a partir daqui"}
+        </button>
+      </div>
+      <div aria-hidden="true" className="flex gap-1.5">
+        {Array.from({ length: total }, (_, index) => (
+          <span
+            key={index}
+            className={`h-1.5 flex-1 rounded-full ${
+              index < done
+                ? "bg-emerald-400"
+                : index === done && isGenerating
+                  ? "animate-pulse bg-indigo-400"
+                  : "bg-zinc-700"
+            }`}
+          />
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export function RedesignTab({
@@ -35,13 +128,25 @@ export function RedesignTab({
   screenshotMimeType = "image/jpeg",
   captureInfo,
   surfaceColor,
-  redesignHero,
+  result,
+  queueStatus,
+  onStopQueue,
+  onContinueQueue,
   isAiLoading,
   partialError,
   onRetryRedesign,
 }: RedesignTabProps) {
   const [copied, setCopied] = useState(false);
   const isFullMode = Boolean(fullPageScreenshotBase64);
+  const redesignHero = result?.redesign_hero;
+  const progressBar = result && isPartialAnalysis(result) && (
+    <RedesignProgress
+      progress={getRedesignProgress(result)}
+      status={queueStatus}
+      onStop={onStopQueue}
+      onContinue={onContinueQueue}
+    />
+  );
 
   const formattedHtml = useMemo(
     () =>
@@ -63,29 +168,29 @@ export function RedesignTab({
   };
 
   if (!redesignHero || !redesignHero.html_tailwind || !screenshotBase64) {
-    // Sem `redesignHero`, a IA não entregou nada; com ele vazio, só o HTML ficou pendente
-    const isOnlyRedesignPending = Boolean(redesignHero);
-    if (!isAiLoading && onRetryRedesign && (partialError || isOnlyRedesignPending)) {
+    if (progressBar) {
+      return (
+        <div className="space-y-6 animate-tab-enter">
+          {progressBar}
+          {queueStatus.kind === "generating" && (
+            <div className="aspect-[16/10] w-full animate-pulse rounded-2xl bg-zinc-800/60" />
+          )}
+        </div>
+      );
+    }
+
+    if (!isAiLoading && onRetryRedesign && partialError) {
       return (
         <div className="rounded-2xl border border-amber-500/30 bg-amber-950/20 p-6 sm:p-8 space-y-4 animate-tab-enter">
           <div className="flex items-start gap-3">
             <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400 mt-0.5" />
             <div className="space-y-1.5">
               <h3 className="text-sm font-semibold text-amber-100">
-                {isOnlyRedesignPending
-                  ? "Redesign ainda não gerado"
-                  : "Redesign HTML temporariamente indisponível"}
+                Redesign HTML temporariamente indisponível
               </h3>
               <p className="text-xs sm:text-sm leading-relaxed text-amber-200/85">
-                {isOnlyRedesignPending
-                  ? "DNA Visual, Wireframe e Auditoria UX já estão prontos. Falta só o HTML do Redesign."
-                  : partialError}
+                {partialError}
               </p>
-              {isOnlyRedesignPending && (
-                <p className="text-xs text-zinc-400">
-                  Se a análise tiver mais de 5 minutos, a captura e as outras abas podem ser refeitas.
-                </p>
-              )}
             </div>
           </div>
 
@@ -95,7 +200,7 @@ export function RedesignTab({
             className="min-h-10 md:min-h-0 inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-indigo-500/25 transition hover:bg-indigo-400 cursor-pointer"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            {isOnlyRedesignPending ? "Tentar gerar apenas o Redesign" : "Tentar novamente"}
+            Tentar novamente
           </button>
         </div>
       );
@@ -118,6 +223,8 @@ export function RedesignTab({
 
   return (
     <div className="space-y-6 animate-tab-enter">
+      {progressBar}
+
       {/* Comparador Interativo Antes / Depois + Preview Mobile */}
       <BeforeAfterSlider
         originalScreenshotBase64={screenshotBase64}

@@ -6,7 +6,7 @@ import type {
   PageAssets,
 } from "@/lib/scraper/browser";
 import { LOGO_PLACEHOLDER, measureTextContrasts } from "@/lib/ai/postprocess";
-import type { AnalysisResult, StructuralAnalysisResult } from "@/lib/ai/schema";
+import type { AnalysisResult, RedesignPartRequest } from "@/lib/ai/schema";
 
 export const SYSTEM_PROMPT = `Você é um Especialista Sênior em UI/UX, Design Systems e Engenharia Front-end.
 Sua missão é realizar a engenharia reversa completa de um site a partir do screenshot Desktop Above the Fold (1440x900), da análise determinística local (cores dominantes e fontes) e da árvore resumida do DOM visível.
@@ -273,79 +273,81 @@ Diretrizes:
 4. ux_audit: scores inteiros 0–100 (hierarchy, contrast, clarity), score_details com reason (porquê da nota) e action (como melhorar) para hierarchy, contrast e clarity, até 3 quick_wins e de 3 a 5 microcopy_suggestions (menos apenas se não houver textos suficientes) com textos reais da página + section_id (id exato de wireframe_blocks) e section_index (índice 0-based em wireframe_blocks). EVIDÊNCIA OBRIGATÓRIA: cada action, quick_win e improvement_action deve citar um elemento ou texto visível na captura e uma mudança concreta (o que mudar e para quê). NUNCA escreva ações do tipo "Manter..." e NUNCA afirme algo que a captura não comprova (velocidade de carregamento, foco por teclado, responsividade, comportamento de hover). Se não houver melhoria real para um critério, omita o campo action. Sobre contraste, use os valores de "CONTRASTES MEDIDOS" e não critique nem peça AAA para pares que já passam em AA.
 5. redesign_hero.design_rationale: explique em 3 a 5 frases, cobrindo a página inteira (hero, seções intermediárias e fechamento) e não só a Hero, quais problemas do original devem ser resolvidos no redesign completo e por que melhoram conversão e UX.`;
 
-export const REDESIGN_HTML_SYSTEM_PROMPT = `Você é um Especialista Sênior em UI/UX e Engenharia Front-end especialista em Tailwind CSS.
-Sua única tarefa é gerar o fragmento HTML + Tailwind CSS do REDESIGN COMPLETO da página analisada.
+export const REDESIGN_PART_SYSTEM_PROMPT = `Você é um Especialista Sênior em UI/UX e Engenharia Front-end especialista em Tailwind CSS.
+O redesign de uma página está sendo gerado em partes, de cima para baixo, por pedidos separados. Sua única tarefa é gerar o HTML + Tailwind CSS da PARTE solicitada, que será colada logo após a anterior.
 
 REGRAS CRÍTICAS:
-- Retorne EXCLUSIVAMENTE o fragmento HTML (começando com <div class="..."> e terminando com </div>). NÃO inclua <html>, <head>, <script>, JSON, explicações nem cercas de markdown.
-- Gere no mínimo 5 blocos HTML distintos e completos em sequência:
-  1. <header> + <section> Hero (proposta de valor + CTAs + mockup/visual principal)
-  2. <section> Prova Social / Logos de clientes
-  3. <section> Grade de Recursos / Soluções (mínimo 3 cards lado a lado em desktop com md:grid-cols-3)
-  4. <section> Diferenciais / Seção de IA ou Destaque do Produto
-  5. <section> CTA Final + <footer> completo com colunas de links
-- Use 100% do MESMO IDIOMA da página original analisada em todos os textos, menus, CTAs e rodapé.
-- Use classes responsivas Tailwind (sm:, md:, lg:) para ficar excelente em Desktop (1440px) e Mobile (390px) sem overflow horizontal.
-- HEADER MOBILE (< 640px): mantenha o <header> em UMA única linha compacta (h-16, flex items-center justify-between gap-2). Use "hidden md:flex" nos links de navegação e no botão secundário, mantendo no mobile apenas o logotipo + 1 CTA curto (whitespace-nowrap, px-3 py-1.5 text-xs sm:text-sm) ou ícone de menu — NUNCA quebre o header em 2 linhas nem deixe botões cortados em 390px.
-- FOOTER OBRIGATÓRIO: finalize SEMPRE com um <footer> compacto e estruturado (marca, colunas de links em grid-cols-2 md:grid-cols-4 e linha de copyright no mesmo idioma), mesmo quando a página tiver 5 ou mais seções. Se precisar economizar espaço/tokens, torne os cards intermediários mais concisos — NUNCA omita o <footer>.
-- Em qualquer barra de anúncio superior, navbar ou faixa de badges, use "flex-wrap justify-center gap-x-3 gap-y-1 text-center" em telas pequenas.
-- Preserve a marca, o nicho e o esquema claro/escuro (background/surface coerente) do site original, com espaçamento vertical realista (py-16/py-20).
-- MANTENHA O HTML CONCISO E LIMPO (~110 a 150 linhas): não escreva comentários HTML, evite SVGs inline gigantes e listas longas de classes repetidas, e use no máximo 6 cards por grade. Reserve espaço para o <footer>: ele é parte obrigatória da resposta. Use cards/badges/gradientes Tailwind limpos e SVGs mínimos (1–2 paths).
-- ATIVOS REAIS OBRIGATÓRIOS (LOGO E IMAGENS):
-  * Quando "logoUrl" for fornecido em "ATIVOS REAIS EXTRAÍDOS", copie o valor literalmente (é um marcador que o servidor substitui pela logo real) e use-o OBRIGATORIAMENTE no <header> e no <footer> via <img src="${LOGO_PLACEHOLDER}" alt="..." class="h-7 sm:h-8 w-auto object-contain" onerror="this.style.display='none'" />.
-  * Quando houver "images" extraídas nas seções, incorpore essas URLs reais exatas nas seções correspondentes usando "object-cover" ou "object-contain", loading="lazy" e onerror="this.style.display='none'" para evitar ícones quebrados caso haja bloqueio de hotlink.
-  * NUNCA invente URLs externas (Unsplash, Pexels, placeholders); use exclusivamente as URLs fornecidas em "ATIVOS REAIS EXTRAÍDOS". Se uma seção não tiver imagens extraídas, use composição visual limpa com Tailwind/gradientes/SVG mínimo.`;
+- Retorne EXCLUSIVAMENTE o HTML da parte: elementos <header>, <section> e <footer> em sequência, na raiz, sem <div> envolvendo tudo. NÃO inclua <html>, <head>, <body>, <style>, <script>, JSON, explicações nem cercas de markdown.
+- Gere uma <section> por bloco solicitado, na ordem recebida, e NADA além deles. Os blocos vizinhos são só contexto: não os repita nem antecipe.
+- Só a PRIMEIRA parte tem <header>. Só a ÚLTIMA parte tem <footer>. O pedido informa qual é o caso.
+- Use 100% do MESMO IDIOMA da página original em todos os textos, menus, CTAs e rodapé. Quando houver recorte da captura, baseie os textos no que está visível nele; não invente números, clientes ou depoimentos.
+- Use classes responsivas Tailwind (sm:, md:, lg:) para ficar excelente em Desktop (1440px) e Mobile (390px), sem overflow horizontal.
+- CONSISTÊNCIA ENTRE AS PARTES: use as cores exatas da paleta com valores arbitrários (ex.: bg-[#0A2540]), nunca cores padrão parecidas. Cada seção ocupa a largura toda, com py-16 lg:py-20 e um contêiner interno max-w-7xl mx-auto px-4 sm:px-6 lg:px-8. Títulos de seção em text-3xl lg:text-4xl font-bold. Não defina font-family. Quando houver "REFERÊNCIA DE ESTILO", repita dela os estilos de botão, cantos, sombras, bordas e títulos, sem copiar o conteúdo.
+- Garanta contraste legível: texto claro só sobre fundo escuro e texto escuro só sobre fundo claro.
+- Preserve a marca, o nicho e o esquema claro/escuro do site original.
+- HEADER (só na primeira parte): UMA única linha compacta (h-16, flex items-center justify-between gap-2). Use "hidden md:flex" nos links e no botão secundário, mantendo no mobile apenas o logotipo + 1 CTA curto (whitespace-nowrap, px-3 py-1.5 text-xs sm:text-sm). Não use position fixed nem sticky.
+- FOOTER (só na última parte): compacto, com marca, colunas de links em grid-cols-2 md:grid-cols-4 e linha de copyright.
+- Em faixas de badges ou logos, use "flex-wrap justify-center gap-x-3 gap-y-1 text-center" em telas pequenas.
+- HTML CONCISO (~30 a 50 linhas por bloco): sem comentários HTML, no máximo 6 cards por grade e SVGs mínimos (1–2 paths).
+- LOGO: quando o pedido informar que há logo, use <img src="${LOGO_PLACEHOLDER}" alt="..." class="h-7 sm:h-8 w-auto object-contain" onerror="this.style.display='none'" /> no <header> e no <footer>, copiando o marcador literalmente. Sem logo, escreva o nome da marca em texto.
+- IMAGENS: use só as URLs exatas listadas em cada bloco, com object-cover ou object-contain, loading="lazy" e onerror="this.style.display='none'". NUNCA invente URLs externas (Unsplash, Pexels, placeholders). Bloco sem imagens usa composição limpa com Tailwind.`;
 
-export interface BuildRedesignHtmlPromptInput extends BuildUserPromptInput {
-  structuralResult?: StructuralAnalysisResult;
-}
-
-export function buildRedesignHtmlUserPrompt({
-  url,
-  title,
-  deterministic,
-  domTree,
-  structuralResult,
-  pageAssets,
-}: BuildRedesignHtmlPromptInput): string {
-  const compactDom = selectDomSample(domTree, true)
-    .slice(0, 60)
-    .map((node) => ({
-      tag: node.tag,
-      text: node.text,
-      y: node.boundingBox.y,
-    }));
-
-  const structuralLines = structuralResult
-    ? [
-        ``,
-        `=== CONTEXTO ESTRUTURAL (ALINHAMENTO 1:1 OBRIGATÓRIO) ===`,
-        `Nicho: ${structuralResult.metadata.detected_niche} | Tipo: ${structuralResult.metadata.page_type} | Tom: ${structuralResult.metadata.design_tone}`,
-        `Paleta semântica aprovada: ${JSON.stringify(structuralResult.visual_dna.palette)}`,
-        `Blocos do Wireframe a implementar em ordem vertical (alinhamento 1:1):`,
-        JSON.stringify(
-          structuralResult.wireframe_blocks.map((b, i) => ({
-            ordem: i + 1,
-            id: b.id,
-            label: b.label,
-            purpose: b.purpose,
-          }))
-        ),
-        `Diretriz de redesign: ${structuralResult.redesign_hero.design_rationale}`,
-      ]
-    : [];
+export function buildRedesignPartUserPrompt({
+  page,
+  style,
+  part,
+  has_logo,
+  crop,
+  style_reference,
+}: RedesignPartRequest): string {
+  const isFirst = part.number === 1;
+  const isLast = part.number === part.total;
+  const uncaptured = part.blocks.filter((block) => !block.is_captured);
 
   return [
-    `Gere o redesign completo em HTML + Tailwind CSS da página anexada (OBRIGATORIAMENTE do <header> até um <footer> completo ao final), seguindo rigorosamente a paleta, as fontes e a ordem das seções.`,
-    `URL: ${url}`,
-    `Título: ${title || "(sem título)"}`,
-    `Cores detectadas: ${deterministic.dominantColors.slice(0, 6).map((c) => c.hex).join(", ")}`,
-    `Fontes detectadas: ${deterministic.fonts.slice(0, 4).join(", ")}`,
-    ...structuralLines,
+    `Gere a PARTE ${part.number} de ${part.total} do redesign da página.`,
+    isFirst
+      ? `É a PRIMEIRA parte: comece com o <header>, mesmo que ele não esteja listado como bloco.`
+      : `NÃO é a primeira parte: não inclua <header>, menu de navegação nem outra Hero.`,
+    isLast
+      ? `É a ÚLTIMA parte: termine com o <footer>, mesmo que ele não esteja listado como bloco.`
+      : `NÃO é a última parte: não inclua <footer> nem copyright.`,
     ``,
-    `Textos/seções principais do DOM:`,
-    JSON.stringify(compactDom),
-    ...formatPageAssetsForPrompt(pageAssets),
+    `URL: ${page.url}`,
+    `Título: ${page.title || "(sem título)"}`,
+    `Nicho: ${page.niche} | Tipo: ${page.page_type} | Tom: ${page.tone}`,
+    `Paleta (use estes valores exatos): ${JSON.stringify(style.palette)}`,
+    `Fontes detectadas: ${style.fonts.join(", ") || "não detectadas"}`,
+    `Cantos arredondados detectados: ${style.border_radii.join(", ") || "não detectados"}`,
+    `Diretriz de redesign da página inteira: ${page.rationale}`,
+    `Logo: ${has_logo ? `há logo, use o marcador ${LOGO_PLACEHOLDER}` : "não há logo, use o nome da marca em texto"}`,
+    ``,
+    `=== BLOCOS DESTA PARTE (em ordem) ===`,
+    JSON.stringify(
+      part.blocks.map((block) => ({
+        nome: block.label,
+        objetivo: block.purpose,
+        imagens: block.images,
+      }))
+    ),
+    `Bloco anterior (já gerado): ${part.previous_label ?? "nenhum"}`,
+    `Próximo bloco (será gerado depois): ${part.next_label ?? "nenhum"}`,
+    ``,
+    crop
+      ? `A imagem anexada é o recorte da página original com o conteúdo desta parte.`
+      : `Não há imagem desta parte: crie o conteúdo a partir da descrição dos blocos.`,
+    ...(crop && uncaptured.length > 0
+      ? [
+          `Fora da imagem (use só a descrição): ${uncaptured.map((block) => block.label).join(", ")}.`,
+        ]
+      : []),
+    ...(style_reference
+      ? [
+          ``,
+          `=== REFERÊNCIA DE ESTILO (primeira parte já gerada; não copie o conteúdo, o <header> nem a Hero) ===`,
+          style_reference,
+        ]
+      : []),
   ].join("\n");
 }
 

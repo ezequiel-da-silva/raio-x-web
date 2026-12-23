@@ -17,6 +17,12 @@ import {
   type SavedAnalysisMode,
 } from "@/lib/storage/history";
 import type { AnalysisResult } from "@/lib/ai/schema";
+import { getRedesignProgress } from "@/lib/redesign/parts";
+
+function formatRedesignProgress(result: AnalysisResult): string {
+  const { done, total } = getRedesignProgress(result);
+  return `Redesign ${done} de ${total}`;
+}
 
 export interface UndoNotice {
   item: SavedAnalysis;
@@ -359,7 +365,7 @@ export function HistoryDrawer({
                         </span>
                         {isPartialAnalysis(item.result) && (
                           <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-xs font-medium text-amber-300">
-                            Redesign pendente
+                            {formatRedesignProgress(item.result)}
                           </span>
                         )}
                         <span className="truncate max-w-[140px] rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 text-xs text-zinc-400">

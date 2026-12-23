@@ -1,29 +1,31 @@
 import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
 import {
-  AnalysisResultSchema,
+  GeminiAnalysisSchema,
   StructuralAnalysisSchema,
   ConsolidatedBlueprintSchema,
   type AnalysisResult,
+  type RedesignPartRequest,
   type StructuralAnalysisResult,
   type ConsolidatedBlueprint,
 } from "./schema";
 import {
   SYSTEM_PROMPT,
   STRUCTURAL_SYSTEM_PROMPT,
-  REDESIGN_HTML_SYSTEM_PROMPT,
+  REDESIGN_PART_SYSTEM_PROMPT,
   BLUEPRINT_SYSTEM_PROMPT,
   buildUserPrompt,
-  buildRedesignHtmlUserPrompt,
+  buildRedesignPartUserPrompt,
   buildBlueprintUserPrompt,
   type BuildUserPromptInput,
   type BlueprintAnalysisRef,
 } from "./prompt";
 import {
+  hasVisibleContent,
   injectLogoUrl,
   removeEmptyActions,
   removeContradictedContrast,
-  repairRedesignHtml,
+  repairRedesignPart,
   stabilizeVisualDna,
   validateDomSectionIndexes,
 } from "./postprocess";
@@ -41,7 +43,7 @@ export const REQUEST_BUDGET_MS = 50_000;
 
 /** Tempo mínimo para que valha a pena iniciar uma chamada ao modelo. */
 function getMinUsefulMs(label: string): number {
-  return label === "redesign_html" ? 15_000 : 10_000;
+  return label === "redesign_part" ? 15_000 : 10_000;
 }
 
 function isModelInCooldown(modelName: string): boolean {
@@ -68,8 +70,8 @@ function getModelTimingConfig(
 } {
   if (modelName.toLowerCase().includes("flash-lite")) {
     const timeoutMs =
-      label === "redesign_html"
-        ? 35_000
+      label === "redesign_part"
+        ? 25_000
         : label === "structural"
           ? 28_000
           : 20_000;
@@ -137,12 +139,31 @@ export interface StructuralAnalysisResponse {
   durationMs: number;
 }
 
-export interface RedesignHtmlResponse {
-  htmlTailwind: string;
-  /** true quando o HTML veio incompleto e foi fechado no servidor. */
-  repaired: boolean;
+export interface RedesignPartResponse {
+  /** HTML autocontido da parte, ainda com o marcador da logo. */
+  html: string;
   modelUsed: string;
   durationMs: number;
+}
+
+export type RedesignPartErrorCode =
+  | "RATE_LIMIT"
+  | "DAILY_LIMIT"
+  | "TIMEOUT"
+  | "OVERLOADED"
+  | "UNAVAILABLE"
+  | "FAILED";
+
+export class RedesignPartError extends Error {
+  constructor(
+    readonly code: RedesignPartErrorCode,
+    cause: unknown,
+    /** Espera pedida pelo Gemini, quando informada. */
+    readonly retryAfterMs?: number
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "RedesignPartError";
+  }
 }
 
 type GeminiPart =
@@ -178,7 +199,11 @@ function parseGeminiErrorMeta(err: unknown): {
   const lower = rawMessage.toLowerCase();
 
   let statusCode: number | null = null;
-  if (rawMessage.includes("503") || rawMessage.includes("UNAVAILABLE")) statusCode = 503;
+  // O status do SDK vem antes do texto: "retry in 11.503s" em um 429 pareceria um 503
+  const apiStatus = (err as { status?: unknown } | null)?.status;
+  if (typeof apiStatus === "number" && [401, 403, 404, 429, 503].includes(apiStatus)) {
+    statusCode = apiStatus === 401 ? 403 : apiStatus;
+  } else if (rawMessage.includes("503") || rawMessage.includes("UNAVAILABLE")) statusCode = 503;
   else if (rawMessage.includes("429") || rawMessage.includes("RESOURCE_EXHAUSTED")) statusCode = 429;
   else if (rawMessage.includes("404") || lower.includes("not found")) statusCode = 404;
   else if (rawMessage.includes("403") || rawMessage.includes("401")) statusCode = 403;
@@ -199,6 +224,57 @@ function parseGeminiErrorMeta(err: unknown): {
   }
 
   return { statusCode, reason, rawMessage };
+}
+
+/** Lê do erro 429 se o limite é diário e quanto o Gemini pede para esperar. */
+function parseQuotaDetails(rawMessage: string): {
+  isDaily: boolean;
+  retryAfterMs?: number;
+} {
+  // O corpo do erro pode vir como JSON dentro de JSON, com aspas escapadas
+  const text = rawMessage.replace(/\\+"/g, '"');
+  const quotaIds = Array.from(text.matchAll(/"quotaId"\s*:\s*"([^"]+)"/g), (m) => m[1]);
+  const delay =
+    text.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/)?.[1] ??
+    text.match(/retry in (\d+(?:\.\d+)?)s/i)?.[1];
+  return {
+    isDaily: quotaIds.some((id) => /per_?day/i.test(id)),
+    retryAfterMs: delay ? Math.ceil(Number(delay) * 1000) : undefined,
+  };
+}
+
+/** Resume as falhas de todos os modelos tentados em um motivo para a fila do navegador. */
+function toRedesignPartError(
+  err: unknown,
+  failures: Map<string, unknown>
+): RedesignPartError {
+  if (err instanceof Error && err.message.includes("GEMINI_API_KEY")) {
+    return new RedesignPartError("UNAVAILABLE", err);
+  }
+
+  const metas = Array.from(failures.values(), parseGeminiErrorMeta);
+  const quotas = metas
+    .filter((meta) => meta.reason === "quota_exceeded")
+    .map((meta) => parseQuotaDetails(meta.rawMessage));
+
+  // Basta um modelo com limite por minuto para que esperar resolva
+  const perMinute = quotas.filter((quota) => !quota.isDaily);
+  if (perMinute.length > 0) {
+    const delays = perMinute.flatMap((quota) => quota.retryAfterMs ?? []);
+    return new RedesignPartError(
+      "RATE_LIMIT",
+      err,
+      delays.length > 0 ? Math.min(...delays) : undefined
+    );
+  }
+  if (quotas.length > 0 && quotas.length === metas.length) {
+    return new RedesignPartError("DAILY_LIMIT", err);
+  }
+
+  const reasons = metas.map((meta) => meta.reason);
+  if (reasons.includes("high_demand")) return new RedesignPartError("OVERLOADED", err);
+  if (reasons.includes("timeout")) return new RedesignPartError("TIMEOUT", err);
+  return new RedesignPartError("FAILED", err);
 }
 
 function buildImageParts(input: AnalyzeWithGeminiInput, textPrompt: string): GeminiPart[] {
@@ -271,6 +347,8 @@ interface RunGeminiChainOptions {
   timeoutMs?: number;
   deadlineAt?: number;
   onFallback?: (fromModel: string, toModel: string) => void;
+  /** Recebe cada falha; a exceção final traz só a mais relevante delas. */
+  onAttemptFailure?: (model: string, err: unknown) => void;
 }
 
 async function runGeminiChain({
@@ -283,6 +361,7 @@ async function runGeminiChain({
   timeoutMs,
   deadlineAt = Number.POSITIVE_INFINITY,
   onFallback,
+  onAttemptFailure,
 }: RunGeminiChainOptions): Promise<{
   text: string;
   modelUsed: string;
@@ -401,6 +480,7 @@ async function runGeminiChain({
         }
 
         lastError = err;
+        onAttemptFailure?.(modelName, err);
         const meta = parseGeminiErrorMeta(err);
         const rank = getErrorPriority(meta.reason);
         if (!priorityError || rank > priorityError.rank) {
@@ -504,7 +584,7 @@ export async function analyzeWithGemini(
   });
 
   const parts = buildImageParts(input, userPrompt);
-  const responseJsonSchema = z.toJSONSchema(AnalysisResultSchema);
+  const responseJsonSchema = z.toJSONSchema(GeminiAnalysisSchema);
 
   const { text, modelUsed } = await runGeminiChain({
     label: "single",
@@ -531,7 +611,7 @@ export async function analyzeWithGemini(
   }
 
   try {
-    const parsed = refineAnalysis(AnalysisResultSchema.parse(parsedJson), input);
+    const parsed = refineAnalysis(GeminiAnalysisSchema.parse(parsedJson), input);
     const result: AnalysisResult = {
       ...parsed,
       redesign_hero: {
@@ -607,84 +687,64 @@ export async function analyzeStructuralWithGemini(
   }
 }
 
-export interface GenerateRedesignHtmlInput extends AnalyzeWithGeminiInput {
-  structuralResult?: StructuralAnalysisResult;
-}
-
 /**
- * Chamada 2 (Modo "full"): HTML puro sem JSON com APENAS 1 imagem (fullPageScreenshot) + contexto 1:1 da Chamada 1.
+ * Modo "full": HTML puro de uma parte (1 ou 2 blocos), com o recorte da captura quando houver.
+ * Lança `RedesignPartError`, que diz à fila do navegador se vale esperar, repetir ou parar.
  */
-export async function generateRedesignHtmlWithGemini(
-  input: GenerateRedesignHtmlInput
-): Promise<RedesignHtmlResponse> {
-  const userPrompt = buildRedesignHtmlUserPrompt({
-    ...input,
-    hasFullPageScreenshot: true,
-    pageSectionCount: 0,
-    structuralResult: input.structuralResult,
-    pageAssets: input.pageAssets,
-  });
+export async function generateRedesignPartWithGemini(
+  request: RedesignPartRequest,
+  deadlineAt?: number
+): Promise<RedesignPartResponse> {
+  const failures = new Map<string, unknown>();
+  const label = `parte ${request.part.number}/${request.part.total}`;
 
-  // Envia apenas 1 imagem (fullPageScreenshot ou fallback screenshotBase64) para evitar sobrecarga multimodal
-  const singleImageData = input.fullPageScreenshotBase64 || input.screenshotBase64;
-  const singleImageMime = input.fullPageScreenshotBase64
-    ? "image/jpeg"
-    : (input.screenshotMimeType ?? "image/jpeg");
-
-  const parts: GeminiPart[] = [
-    {
-      inlineData: {
-        mimeType: singleImageMime,
-        data: singleImageData,
-      },
-    },
-    { text: userPrompt },
-  ];
-
-  const { text, modelUsed, durationMs, finishReason } = await runGeminiChain({
-    label: "redesign_html",
-    parts,
-    systemInstruction: REDESIGN_HTML_SYSTEM_PROMPT,
-    responseMimeType: "text/plain",
-    maxOutputTokens: 8192,
-    deadlineAt: input.deadlineAt,
-    onFallback: input.onFallback,
-  });
-
-  const rawHtml = stripHtmlCodeFences(text);
-  const hasFooter = /<\/footer\s*>/i.test(rawHtml);
-  const palette = input.structuralResult?.visual_dna.palette;
-  const { html: completeHtml, repaired } = repairRedesignHtml(rawHtml, {
-    finishReason,
-    title: input.title,
-    url: input.url,
-    hasLogo: Boolean(input.pageAssets?.logoUrl),
-    surfaceColor: palette?.surface,
-    textColor: palette?.text,
-  });
-  const htmlTailwind = injectLogoUrl(completeHtml, input.pageAssets?.logoUrl);
-  const extractedImagesCount =
-    input.pageAssets?.sections.reduce((acc, s) => acc + s.images.length, 0) ?? 0;
-  console.log("[Gemini:redesign_html]", {
-    model: modelUsed,
-    durationSec: Number((durationMs / 1000).toFixed(1)),
-    htmlLength: rawHtml.length,
-    repaired,
-    hasFooter,
-    hasLogoAsset: Boolean(input.pageAssets?.logoUrl),
-    extractedImagesCount,
-    finishReason,
-  });
-
-  if (!rawHtml.includes("<")) {
-    console.error("[Gemini:redesign_html] HTML inválido ou vazio", {
-      model: modelUsed,
-      preview: text.slice(0, 160),
+  try {
+    const { text, modelUsed, durationMs, finishReason } = await runGeminiChain({
+      label: "redesign_part",
+      parts: [
+        ...(request.crop
+          ? [{ inlineData: { mimeType: "image/jpeg", data: request.crop } }]
+          : []),
+        { text: buildRedesignPartUserPrompt(request) },
+      ],
+      systemInstruction: REDESIGN_PART_SYSTEM_PROMPT,
+      responseMimeType: "text/plain",
+      maxOutputTokens: 6144,
+      deadlineAt,
+      onAttemptFailure: (model, err) => failures.set(model, err),
     });
-    throw new Error("O modelo Gemini não retornou um HTML válido para o redesign.");
-  }
 
-  return { htmlTailwind, repaired, modelUsed, durationMs };
+    const rawHtml = stripHtmlCodeFences(text);
+    if (!/<[a-z]/i.test(rawHtml) || !hasVisibleContent(rawHtml)) {
+      console.error("[Gemini:redesign_part] HTML inválido ou vazio", {
+        label,
+        model: modelUsed,
+        preview: text.slice(0, 160),
+      });
+      throw new Error("O modelo Gemini não retornou um HTML válido para a parte.");
+    }
+
+    const { html, repaired } = repairRedesignPart(rawHtml, {
+      isLastPart: request.part.number === request.part.total,
+      title: request.page.title,
+      url: request.page.url,
+      hasLogo: request.has_logo,
+      surfaceColor: request.style.palette.surface,
+      textColor: request.style.palette.text,
+    });
+    console.log("[Gemini:redesign_part]", {
+      label,
+      model: modelUsed,
+      durationSec: Number((durationMs / 1000).toFixed(1)),
+      htmlLength: rawHtml.length,
+      hasCrop: Boolean(request.crop),
+      repaired,
+      finishReason,
+    });
+    return { html, modelUsed, durationMs };
+  } catch (err) {
+    throw toRedesignPartError(err, failures);
+  }
 }
 
 export interface ConsolidatedBlueprintResponse {
