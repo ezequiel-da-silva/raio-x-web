@@ -1,8 +1,8 @@
 import { classifyError } from "@/lib/ai/errors";
 import { CaptureChunkRequestSchema } from "@/lib/ai/schema";
-import { capturePageChunk, PageChangedError } from "@/lib/scraper/browser";
+import { capturePageChunk, CapturePhaseError, PageChangedError } from "@/lib/scraper/browser";
 
-// Um lote da captura; o navegador pede o próximo e salva cada um antes de pedir o seguinte
+// Página inteira em uma visita; se faltar tempo ou espaço, o navegador salva e pede o restante
 export const maxDuration = 60;
 
 export async function POST(request: Request): Promise<Response> {
@@ -30,7 +30,8 @@ export async function POST(request: Request): Promise<Response> {
         { status: 409 }
       );
     }
-    console.error("[CaptureChunk] Erro na captura do lote:", error);
-    return Response.json(classifyError(error), { status: 502 });
+    const phase = error instanceof CapturePhaseError ? error.phase : undefined;
+    console.error(`[CaptureChunk] Erro na etapa "${phase ?? "desconhecida"}":`, error);
+    return Response.json({ ...classifyError(error), phase }, { status: 502 });
   }
 }

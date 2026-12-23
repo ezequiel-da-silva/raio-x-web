@@ -333,7 +333,8 @@ export const CaptureChunkRequestSchema = z.object({
   url: z.string().min(1).max(4_096),
   device: z.enum(["desktop", "mobile"]),
   fromY: z.number().int().min(0).max(1_000_000),
-  chunkHeight: z.number().int().min(1_000).max(12_000).default(6_000),
+  /** Sem ele, a captura vai até o fim da página, no limite de tempo e de tamanho. */
+  chunkHeight: z.number().int().min(1_000).optional(),
   expectedSignature: z.string().max(2_000).optional(),
   collectDetails: z.boolean().optional(),
   cookies: z

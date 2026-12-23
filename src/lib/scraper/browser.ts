@@ -1,4 +1,5 @@
 import type { Browser, Page } from "playwright-core";
+import { CAPTURE_RESPONSE_MAX_BASE64 } from "@/lib/capture/limits";
 import {
   getTilesHeight,
   planTiles,
@@ -377,7 +378,10 @@ async function launchBrowser(): Promise<Browser> {
       // Fallback silencioso para versões sem o setter
     }
 
-    const executablePath = await getServerlessChromiumPath();
+    const executablePath = await getServerlessChromiumPath().catch((err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(`Falha ao iniciar Chromium serverless: ${msg}`, { cause: err });
+    });
     console.log(`[Scraper] Chromium serverless pronto em: ${executablePath}`);
     const mergedArgs = Array.from(
       new Set([...serverlessChromium.args, ...args])
@@ -529,6 +533,8 @@ async function captureInTiles(
     pageHeight: number;
     quality: number;
     deadline: number;
+    /** Tamanho total das faixas em base64; a captura para antes de passar dele. */
+    maxBase64?: number;
   }
 ): Promise<CaptureTile[]> {
   const { viewport } = options;
@@ -536,6 +542,7 @@ async function captureInTiles(
   if (!isExpanded) await restoreViewport(page, viewport);
 
   const tiles: CaptureTile[] = [];
+  let totalBase64 = 0;
   const plan =
     options.fromY && options.fromY > 0
       ? planTilesRange(options.fromY, options.targetHeight)
@@ -554,7 +561,10 @@ async function captureInTiles(
         clip: { x: 0, y, width: viewport.width, height },
         timeout: Math.max(tiles.length > 0 ? 300 : 3_000, remainingMs),
       });
-      tiles.push({ data: buffer.toString("base64"), height });
+      const data = buffer.toString("base64");
+      totalBase64 += data.length;
+      if (tiles.length > 0 && options.maxBase64 && totalBase64 > options.maxBase64) break;
+      tiles.push({ data, height });
     } catch (err) {
       const reason = sanitizePlaywrightError(err instanceof Error ? err.message : String(err));
       console.warn(`[Scraper] Captura interrompida em ${y}px: ${reason}`);
@@ -565,11 +575,20 @@ async function captureInTiles(
   return tiles;
 }
 
-
-/** Árvore leve de elementos visíveis (até `maxHeightScan`), executada no navegador. */
-
 /** A página aberta na retomada não é a mesma da primeira parte (outra versão/teste A/B). */
 export class PageChangedError extends Error {}
+
+export type CapturePhase = "navegador" | "pagina" | "rolagem" | "faixas" | "dom";
+
+/** Falha da captura com a etapa em que ocorreu, para o diagnóstico em produção. */
+export class CapturePhaseError extends Error {
+  constructor(
+    readonly phase: CapturePhase,
+    cause: unknown
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+  }
+}
 
 export interface CaptureChunkCookie {
   name: string;
@@ -586,7 +605,8 @@ export interface CaptureChunkInput {
   url: string;
   device: "desktop" | "mobile";
   fromY: number;
-  chunkHeight: number;
+  /** Sem ele, vai até o fim da página, no limite de tempo e de tamanho. */
+  chunkHeight?: number;
   expectedSignature?: string;
   /** Último lote de uma página que nunca termina (rolagem infinita): coleta os detalhes mesmo parcial. */
   collectDetails?: boolean;
@@ -640,8 +660,9 @@ function assertSamePageVersion(current: string, expected: string) {
 }
 
 /**
- * Captura UM lote [fromY, fromY + chunkHeight) em uma visita só à página. O navegador repete os
- * lotes e salva as faixas a cada lote, então uma captura longa pode ser retomada de onde parou.
+ * Captura a página a partir de `fromY` em uma única visita, até o fim. Só para antes se acabar o
+ * tempo ou o tamanho da resposta; aí o navegador salva o que veio e pede o restante, em outra
+ * visita. Uma visita só evita cair em outra versão da página (teste A/B).
  * No lote que fecha o Desktop, coleta também DOM, seções e auditoria WCAG.
  */
 export async function capturePageChunk(
@@ -653,8 +674,11 @@ export async function capturePageChunk(
   const captureDeadline = startedAt + 45_000;
   const scrollDeadline = startedAt + 20_000;
 
-  const browser = await launchBrowser();
+  let phase: CapturePhase = "navegador";
+  let browser: Browser | undefined;
   try {
+    browser = await launchBrowser();
+    phase = "pagina";
     const context = await browser.newContext({
       viewport,
       deviceScaleFactor: 1,
@@ -662,7 +686,7 @@ export async function capturePageChunk(
       reducedMotion: "reduce",
       extraHTTPHeaders: { "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8" },
       userAgent:
-        "Mozilla/5.0 (Macintosh; Intel MacOS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     });
     await context.addInitScript(() => {
       Object.defineProperty(navigator, "webdriver", { get: () => false });
@@ -722,11 +746,11 @@ export async function capturePageChunk(
       screenshotBase64 = buffer.toString("base64");
     }
 
-    const reached =
-      (await scrollThroughPage(page, {
-        deadline: scrollDeadline,
-        stepDelayMs: input.device === "desktop" ? 130 : 50,
-      })) ?? Number.POSITIVE_INFINITY;
+    phase = "rolagem";
+    const reached = await scrollThroughPage(page, {
+      deadline: scrollDeadline,
+      stepDelayMs: input.device === "desktop" ? 130 : 50,
+    });
     await page.evaluate(hideOverlaysBeforeScreenshot);
     await page.waitForTimeout(150);
 
@@ -734,7 +758,10 @@ export async function capturePageChunk(
     const signature = await getPageSignature(page, totalHeight);
     if (input.expectedSignature) assertSamePageVersion(signature, input.expectedSignature);
 
-    const desiredEnd = Math.min(totalHeight, input.fromY + input.chunkHeight);
+    phase = "faixas";
+    const desiredEnd = input.chunkHeight
+      ? Math.min(totalHeight, input.fromY + input.chunkHeight)
+      : totalHeight;
     const targetEnd = Math.min(desiredEnd, reached);
     const tiles =
       targetEnd > input.fromY
@@ -745,11 +772,13 @@ export async function capturePageChunk(
             pageHeight: totalHeight,
             quality: input.device === "desktop" ? 50 : 60,
             deadline: captureDeadline,
+            maxBase64: CAPTURE_RESPONSE_MAX_BASE64 - (screenshotBase64?.length ?? 0),
           })
         : [];
     const capturedEnd = input.fromY + getTilesHeight(tiles);
     const isComplete = capturedEnd >= totalHeight - 40;
 
+    phase = "dom";
     let details: Pick<
       CaptureChunkResult,
       "assets" | "domTree" | "accessibility" | "pageBackground" | "loadedFonts" | "title"
@@ -779,7 +808,9 @@ export async function capturePageChunk(
       secure: cookie.secure,
       sameSite: cookie.sameSite,
     }));
-    console.log(`[CaptureChunk] ${input.device} ${input.fromY}->${capturedEnd}/${totalHeight} em ${((Date.now()-startedAt)/1000).toFixed(1)}s completo=${isComplete}`);
+    console.log(
+      `[CaptureChunk] ${input.device} ${input.fromY}->${capturedEnd}/${totalHeight} em ${((Date.now() - startedAt) / 1000).toFixed(1)}s completo=${isComplete}`
+    );
     return {
       tiles,
       fromY: input.fromY,
@@ -797,11 +828,16 @@ export async function capturePageChunk(
           : undefined,
       ...details,
     };
+  } catch (err) {
+    if (err instanceof PageChangedError) throw err;
+    throw new CapturePhaseError(phase, err);
   } finally {
-    await browser.close();
+    // Um navegador que já caiu não pode esconder o erro original
+    await browser?.close().catch(() => undefined);
   }
 }
 
+/** Árvore leve de elementos visíveis (até `maxHeightScan`), executada no navegador. */
 async function collectDomSummary(
   page: Page,
   args: { maxNodes: number; maxHeightScan: number }

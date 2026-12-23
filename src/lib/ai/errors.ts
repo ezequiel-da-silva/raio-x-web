@@ -34,7 +34,11 @@ export function classifyError(error: unknown): { code: string; message: string }
   if (
     lower.includes("falha ao iniciar chromium") ||
     lower.includes("browsertype.launch") ||
-    lower.includes("executable doesn't exist")
+    lower.includes("executable doesn't exist") ||
+    // O navegador caiu no meio da captura (ex.: falta de memória)
+    lower.includes("has been closed") ||
+    lower.includes("target crashed") ||
+    lower.includes("page crashed")
   ) {
     return {
       code: "SCRAPER_ERROR",

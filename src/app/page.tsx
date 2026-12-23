@@ -24,7 +24,6 @@ import {
 import type { AnalysisResult } from "@/lib/ai/schema";
 import { getActionText } from "@/lib/ai/actions";
 import { shrinkTilesForRequest } from "@/lib/capture/shrink";
-import { CAPTURE_CHUNK_HEIGHT } from "@/lib/capture/limits";
 import { toTiles, type CaptureTile } from "@/lib/capture/tiles";
 import {
   runDeterministicAnalysis,
@@ -407,7 +406,11 @@ export default function HomePage() {
   useEffect(() => {
     let isCancelled = false;
     getLatestCaptureDraft().then((draft) => {
-      if (!isCancelled && draft) {
+      if (isCancelled || !draft) return;
+      if (draft.desktopHeight === 0) {
+        // Parou antes da primeira imagem: não há o que retomar
+        void deleteCaptureDraft(draft.id);
+      } else if (!captureDraftRef.current) {
         captureDraftRef.current = draft;
         setCaptureDraft(draft);
       }
@@ -638,7 +641,6 @@ export default function HomePage() {
           url: draft.url,
           device,
           fromY: device === "desktop" ? draft.desktopHeight : draft.mobileHeight,
-          chunkHeight: CAPTURE_CHUNK_HEIGHT,
           expectedSignature: device === "desktop" ? draft.signature : draft.mobileSignature,
           cookies: device === "desktop" ? draft.cookies : draft.mobileCookies,
           collectDetails: collectDetails || undefined,
@@ -716,7 +718,10 @@ export default function HomePage() {
     [handleRunFailure, handleSseBlock]
   );
 
-  /** Captura a página inteira em lotes salvando cada um; depois roda a análise sobre o salvo. */
+  /**
+   * Captura a página inteira, em geral em uma visita, e salva a cada resposta; o que faltar vai
+   * em outro pedido. Depois roda a análise sobre o que foi salvo.
+   */
   const runChunkedCapture = useCallback(
     async (initialDraft: CaptureDraft, signal: AbortSignal) => {
       let draft = initialDraft;
@@ -780,7 +785,9 @@ export default function HomePage() {
         if (signal.aborted) {
           setStage("idle");
           setStatusMessage(
-            "Captura interrompida. Ela ficou salva — use “Continuar captura” quando quiser."
+            draft.desktopHeight > 0
+              ? "Captura interrompida. Ela ficou salva — use “Continuar captura” quando quiser."
+              : "Captura interrompida antes da primeira imagem."
           );
           return;
         }
@@ -853,6 +860,12 @@ export default function HomePage() {
       setErrorMessage(null);
 
       if (!reuseScrape) {
+        // Analisar sempre começa do zero; retomar é só em "Continuar captura" e "Tentar novamente"
+        if (captureDraftRef.current) {
+          void deleteCaptureDraft(captureDraftRef.current.id);
+          captureDraftRef.current = null;
+          setCaptureDraft(null);
+        }
         pendingDomTreeRef.current = null;
         savedEntryRef.current = null;
         setAiResult(null);
@@ -867,7 +880,7 @@ export default function HomePage() {
       } else {
         setStage("analyzing_ai");
         setStatusMessage(
-          captureDraftRef.current
+          captureDraftRef.current?.desktopHeight
             ? "Retomando a captura salva no navegador..."
             : "Reaproveitando captura em cache e consultando Gemini..."
         );
@@ -1209,7 +1222,10 @@ export default function HomePage() {
   );
 
   const hasFullPage = Boolean(screenshotData?.captureTiles?.length);
-  const hasAnyResults = Boolean(screenshotData || deterministic || aiResult);
+  const hasPreview = hasFullPage || Boolean(screenshotData?.screenshot);
+  // Com captura salva, a única ação é continuar dela
+  const canResumeCapture = Boolean(captureDraft?.desktopHeight) && !aiResult;
+  const hasAnyResults = Boolean(hasPreview || deterministic || aiResult);
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col">
@@ -1223,7 +1239,7 @@ export default function HomePage() {
 
       {/* Header */}
       <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-zinc-950/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 sm:px-6 py-3.5">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 py-3.5">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-400">
               <ScanSearch className="h-5 w-5" />
@@ -1239,7 +1255,7 @@ export default function HomePage() {
           </div>
 
           <div className="flex items-center gap-3">
-            <span className="text-xs text-zinc-400 font-mono hidden md:block">
+            <span className="text-xs text-zinc-400 font-mono hidden lg:block">
               Playwright · {modelUsed || "Gemini 3.5 Flash Lite"} · SSE
             </span>
             <button
@@ -1297,7 +1313,7 @@ export default function HomePage() {
                   A captura de tela e o <strong className="text-rose-100">DNA Visual</strong> (cores, tipografia e border-radius) já foram extraídos e estão disponíveis abaixo.
                 </p>
               )}
-              {screenshotData?.finalUrl && !isLoading && (
+              {screenshotData?.finalUrl && !isLoading && !canResumeCapture && (
                 <div className="pt-1">
                   <button
                     type="button"
@@ -1312,7 +1328,7 @@ export default function HomePage() {
           </div>
         )}
 
-        {captureDraft && !isLoading && !aiResult && !comparePair && (
+        {captureDraft && canResumeCapture && !isLoading && !comparePair && (
           <div className="mx-auto max-w-3xl flex flex-col gap-3 rounded-2xl border border-amber-500/30 bg-amber-950/25 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="space-y-1">
               <p className="text-sm font-semibold text-amber-100">
@@ -1355,7 +1371,7 @@ export default function HomePage() {
           /* Preview do site capturado + Navegação por 4 abas */
           hasAnyResults && (
           <section className="space-y-6">
-            {screenshotData && (
+            {screenshotData && hasPreview && (
               <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/60">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4">
                   <div className="min-w-0 space-y-0.5">
@@ -1502,106 +1518,108 @@ export default function HomePage() {
             )}
 
             {/* Sem overflow-hidden aqui: as abas são sticky dentro deste contêiner */}
-            <div ref={resultsRef} className="scroll-mt-[4.5rem] space-y-6">
-              {/* Barra de 4 abas */}
-              <div
-                role="tablist"
-                aria-label="Resultados da análise"
-                className="sticky top-[4.5rem] z-[35] grid grid-cols-4 gap-1 sm:gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/95 p-1.5 backdrop-blur-md"
-              >
-                {TABS.map((tab, index) => {
-                  const Icon = tab.icon;
-                  const isActive = activeTab === tab.id;
-                  const tabLabel =
-                    tab.id === "redesign" && hasFullPage
-                      ? "Redesign Completo"
-                      : tab.label;
-                  return (
-                    <button
-                      key={tab.id}
-                      id={`tab-${tab.id}`}
-                      role="tab"
-                      type="button"
-                      aria-selected={isActive}
-                      aria-label={tabLabel}
-                      aria-controls="results-panel"
-                      tabIndex={isActive ? 0 : -1}
-                      onClick={() => selectTab(tab.id)}
-                      onKeyDown={(e) => handleTabKeyDown(e, index)}
-                      className={`flex min-w-0 flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 rounded-xl px-1 sm:px-2 lg:px-3.5 py-1.5 sm:py-2.5 text-xs sm:text-sm font-medium transition-all cursor-pointer ${
-                        isActive
-                          ? "bg-indigo-500 text-white shadow-sm shadow-indigo-500/30"
-                          : "text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100"
-                      }`}
-                    >
-                      <Icon className="h-4 w-4 shrink-0" />
-                      <span className="sm:hidden">{tab.shortLabel}</span>
-                      <span className="hidden sm:inline">{tabLabel}</span>
-                    </button>
-                  );
-                })}
-              </div>
+            {(deterministic || aiResult) && (
+              <div ref={resultsRef} className="scroll-mt-[4.5rem] space-y-6">
+                {/* Barra de 4 abas */}
+                <div
+                  role="tablist"
+                  aria-label="Resultados da análise"
+                  className="sticky top-[4.5rem] z-[35] grid grid-cols-4 gap-1 sm:gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/95 p-1.5 backdrop-blur-md"
+                >
+                  {TABS.map((tab, index) => {
+                    const Icon = tab.icon;
+                    const isActive = activeTab === tab.id;
+                    const tabLabel =
+                      tab.id === "redesign" && hasFullPage
+                        ? "Redesign Completo"
+                        : tab.label;
+                    return (
+                      <button
+                        key={tab.id}
+                        id={`tab-${tab.id}`}
+                        role="tab"
+                        type="button"
+                        aria-selected={isActive}
+                        aria-label={tabLabel}
+                        aria-controls="results-panel"
+                        tabIndex={isActive ? 0 : -1}
+                        onClick={() => selectTab(tab.id)}
+                        onKeyDown={(e) => handleTabKeyDown(e, index)}
+                        className={`flex min-w-0 flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 rounded-xl px-1 sm:px-2 lg:px-3.5 py-1.5 sm:py-2.5 text-xs sm:text-sm font-medium transition-all cursor-pointer ${
+                          isActive
+                            ? "bg-indigo-500 text-white shadow-sm shadow-indigo-500/30"
+                            : "text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100"
+                        }`}
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span className="sm:hidden">{tab.shortLabel}</span>
+                        <span className="hidden sm:inline">{tabLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
 
-              {/* Conteúdo da aba ativa */}
-              <div id="results-panel" role="tabpanel" aria-labelledby={`tab-${activeTab}`}>
-                {activeTab === "visual_dna" && (
-                  <VisualDnaTab
-                    visualDna={aiResult?.visual_dna}
-                    deterministic={deterministic}
-                    wireframeBlocks={aiResult?.wireframe_blocks}
-                    onFocusWireframeSection={handleFocusWireframeSection}
-                    isAiLoading={isLoading}
-                  />
-                )}
-                {activeTab === "wireframe" && (
-                  <WireframeTab
-                    blocks={aiResult?.wireframe_blocks}
-                    metadata={aiResult?.metadata}
-                    screenshotBase64={screenshotData?.screenshot}
-                    captureTiles={screenshotData?.captureTiles}
-                    screenshotMimeType={screenshotData?.mimeType}
-                    domSections={screenshotData?.assets?.sections}
-                    captureInfo={screenshotData?.captureInfo}
-                    initialFocusedIndex={focusedWireframeIndex}
-                    onConsumeFocus={handleConsumeWireframeFocus}
-                    isAiLoading={isLoading}
-                  />
-                )}
-                {activeTab === "ux_audit" && (
-                  <UxAuditTab
-                    uxAudit={aiResult?.ux_audit}
-                    accessibility={screenshotData?.accessibility}
-                    wireframeBlocks={aiResult?.wireframe_blocks}
-                    onFocusWireframeSection={handleFocusWireframeSection}
-                    isAiLoading={isLoading}
-                  />
-                )}
-                {activeTab === "redesign" && (
-                  <RedesignTab
-                    screenshotBase64={screenshotData?.screenshot}
-                    captureTiles={screenshotData?.captureTiles}
-                    mobileTiles={screenshotData?.mobileTiles}
-                    screenshotMimeType={screenshotData?.mimeType}
-                    captureInfo={screenshotData?.captureInfo}
-                    surfaceColor={aiResult?.visual_dna.palette.surface}
-                    result={aiResult}
-                    queueStatus={queueStatus}
-                    onStopQueue={() => stopRedesignQueue("Você parou a geração.")}
-                    onContinueQueue={handleContinueRedesign}
-                    isAiLoading={isLoading}
-                    partialError={errorMessage}
-                    onRetryRedesign={
-                      screenshotData?.finalUrl?.startsWith("http")
-                        ? () =>
-                            handleAnalyze(screenshotData.finalUrl, {
-                              reuseScrape: true,
-                            })
-                        : undefined
-                    }
-                  />
-                )}
+                {/* Conteúdo da aba ativa */}
+                <div id="results-panel" role="tabpanel" aria-labelledby={`tab-${activeTab}`}>
+                  {activeTab === "visual_dna" && (
+                    <VisualDnaTab
+                      visualDna={aiResult?.visual_dna}
+                      deterministic={deterministic}
+                      wireframeBlocks={aiResult?.wireframe_blocks}
+                      onFocusWireframeSection={handleFocusWireframeSection}
+                      isAiLoading={isLoading}
+                    />
+                  )}
+                  {activeTab === "wireframe" && (
+                    <WireframeTab
+                      blocks={aiResult?.wireframe_blocks}
+                      metadata={aiResult?.metadata}
+                      screenshotBase64={screenshotData?.screenshot}
+                      captureTiles={screenshotData?.captureTiles}
+                      screenshotMimeType={screenshotData?.mimeType}
+                      domSections={screenshotData?.assets?.sections}
+                      captureInfo={screenshotData?.captureInfo}
+                      initialFocusedIndex={focusedWireframeIndex}
+                      onConsumeFocus={handleConsumeWireframeFocus}
+                      isAiLoading={isLoading}
+                    />
+                  )}
+                  {activeTab === "ux_audit" && (
+                    <UxAuditTab
+                      uxAudit={aiResult?.ux_audit}
+                      accessibility={screenshotData?.accessibility}
+                      wireframeBlocks={aiResult?.wireframe_blocks}
+                      onFocusWireframeSection={handleFocusWireframeSection}
+                      isAiLoading={isLoading}
+                    />
+                  )}
+                  {activeTab === "redesign" && (
+                    <RedesignTab
+                      screenshotBase64={screenshotData?.screenshot}
+                      captureTiles={screenshotData?.captureTiles}
+                      mobileTiles={screenshotData?.mobileTiles}
+                      screenshotMimeType={screenshotData?.mimeType}
+                      captureInfo={screenshotData?.captureInfo}
+                      surfaceColor={aiResult?.visual_dna.palette.surface}
+                      result={aiResult}
+                      queueStatus={queueStatus}
+                      onStopQueue={() => stopRedesignQueue("Você parou a geração.")}
+                      onContinueQueue={handleContinueRedesign}
+                      isAiLoading={isLoading}
+                      partialError={errorMessage}
+                      onRetryRedesign={
+                        !canResumeCapture && screenshotData?.finalUrl?.startsWith("http")
+                          ? () =>
+                              handleAnalyze(screenshotData.finalUrl, {
+                                reuseScrape: true,
+                              })
+                          : undefined
+                      }
+                    />
+                  )}
+                </div>
               </div>
-            </div>
+            )}
           </section>
           )
         )}

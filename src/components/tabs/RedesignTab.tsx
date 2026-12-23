@@ -180,7 +180,7 @@ export function RedesignTab({
       );
     }
 
-    if (!isAiLoading && onRetryRedesign && partialError) {
+    if (!isAiLoading && partialError) {
       return (
         <div className="rounded-2xl border border-amber-500/30 bg-amber-950/20 p-6 sm:p-8 space-y-4 animate-tab-enter">
           <div className="flex items-start gap-3">
@@ -195,14 +195,16 @@ export function RedesignTab({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onRetryRedesign}
-            className="min-h-10 md:min-h-0 inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-indigo-500/25 transition hover:bg-indigo-600 cursor-pointer"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Tentar novamente
-          </button>
+          {onRetryRedesign && (
+            <button
+              type="button"
+              onClick={onRetryRedesign}
+              className="min-h-10 md:min-h-0 inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-indigo-500/25 transition hover:bg-indigo-600 cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Tentar novamente
+            </button>
+          )}
         </div>
       );
     }
