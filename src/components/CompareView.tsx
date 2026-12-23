@@ -400,19 +400,19 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
 
               <div className="grid grid-cols-3 gap-2 text-xs">
                 <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-2.5">
-                  <div className="text-[10px] uppercase text-zinc-500">Nicho</div>
+                  <div className="text-[10px] uppercase text-zinc-400">Nicho</div>
                   <div className="mt-0.5 font-medium text-zinc-200 line-clamp-2">
                     {item.result.metadata.detected_niche}
                   </div>
                 </div>
                 <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-2.5">
-                  <div className="text-[10px] uppercase text-zinc-500">Tipo</div>
+                  <div className="text-[10px] uppercase text-zinc-400">Tipo</div>
                   <div className="mt-0.5 font-medium text-zinc-200">
                     {PAGE_TYPE_LABELS[item.result.metadata.page_type]}
                   </div>
                 </div>
                 <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-2.5">
-                  <div className="text-[10px] uppercase text-zinc-500">Tom</div>
+                  <div className="text-[10px] uppercase text-zinc-400">Tom</div>
                   <div className="mt-0.5 font-medium text-zinc-200 line-clamp-2">
                     {item.result.metadata.design_tone}
                   </div>
@@ -463,7 +463,7 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
                     )}
                     <span className="font-mono text-lg font-bold text-white">
                       {score}
-                      <span className="text-xs font-normal text-zinc-500">/100</span>
+                      <span className="text-xs font-normal text-zinc-400">/100</span>
                     </span>
                   </div>
                 </div>
@@ -481,7 +481,7 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
                           title={`${label}: ${hex}`}
                         />
                         <div className="text-[10px] text-zinc-400">{label}</div>
-                        <div className="font-mono text-[10px] text-zinc-500 truncate">
+                        <div className="font-mono text-[10px] text-zinc-400 truncate">
                           {hex}
                         </div>
                       </div>
@@ -502,7 +502,7 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
                       </span>
                     ))
                   ) : (
-                    <span className="text-[11px] text-zinc-500">
+                    <span className="text-[11px] text-zinc-400">
                       Análise 100% visual (sem extração de DOM)
                     </span>
                   )}

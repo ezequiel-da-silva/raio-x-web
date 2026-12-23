@@ -101,10 +101,10 @@ export function VisualDnaTab({
               <span className={`text-3xl font-bold tabular-nums ${scoreTone.text}`}>
                 {Math.round(visualDna.consistency_score)}
               </span>
-              <span className="text-xs text-zinc-500">/ 100</span>
+              <span className="text-xs text-zinc-400">/ 100</span>
             </div>
           ) : (
-            <span className="text-xs text-zinc-500">
+            <span className="text-xs text-zinc-400">
               {isAiLoading ? "Calculando com IA..." : "Aguardando análise"}
             </span>
           )}
@@ -120,7 +120,7 @@ export function VisualDnaTab({
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className={`font-medium ${scoreTone.text}`}>{scoreTone.label}</span>
-              <span className="text-zinc-500">0 · Fragmentado — 100 · Design System sólido</span>
+              <span className="text-zinc-400">0 · Fragmentado — 100 · Design System sólido</span>
             </div>
             <p className="text-sm leading-relaxed text-zinc-300">
               {visualDna.consistency_summary}
@@ -275,14 +275,14 @@ export function VisualDnaTab({
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-zinc-500">
+              <p className="text-xs text-zinc-400">
                 Apenas fontes padrão do sistema foram detectadas.
               </p>
             )}
 
             {deterministic.fontSizes.length > 0 && (
               <div className="pt-2 border-t border-zinc-800/80">
-                <p className="mb-2 text-[11px] uppercase tracking-wider text-zinc-500">
+                <p className="mb-2 text-[11px] uppercase tracking-wider text-zinc-400">
                   Escala Tipográfica Frequente
                 </p>
                 <div className="flex flex-wrap gap-1.5">
@@ -300,7 +300,7 @@ export function VisualDnaTab({
 
             {deterministic.borderRadii.length > 0 && (
               <div className="pt-2 border-t border-zinc-800/80">
-                <p className="mb-2 text-[11px] uppercase tracking-wider text-zinc-500">
+                <p className="mb-2 text-[11px] uppercase tracking-wider text-zinc-400">
                   Raios de Borda Detectados
                 </p>
                 <div className="flex flex-wrap gap-1.5">
@@ -316,7 +316,7 @@ export function VisualDnaTab({
               </div>
             )}
             {visualDna?.css_variables_snippet.includes("/* estimado */") && (
-              <p className="text-[11px] text-zinc-500">
+              <p className="text-[11px] text-zinc-400">
                 Raios marcados como &quot;estimado&quot; no código não foram detectados na página.
               </p>
             )}

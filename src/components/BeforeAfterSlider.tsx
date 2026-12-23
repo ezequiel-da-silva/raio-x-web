@@ -526,7 +526,7 @@ export function BeforeAfterSlider({
       )}
 
       {deviceView === "desktop" && isScrollMode && (
-        <p className="text-center font-mono text-[11px] text-zinc-500">
+        <p className="text-center font-mono text-[11px] text-zinc-400">
           {isSideBySide
             ? "Modo Lado a Lado · role Original e Redesign independentemente para inspecionar cada seção"
             : "Role dentro da moldura para comparar Página Completa (Original vs. Redesign) · arraste o divisor central"}
@@ -588,7 +588,7 @@ export function BeforeAfterSlider({
                 </div>
               </div>
             </div>
-            <p className="mt-4 text-center font-mono text-[11px] text-zinc-500">
+            <p className="mt-4 text-center font-mono text-[11px] text-zinc-400">
               Modo Lado a Lado Mobile (390px) · role Original e Redesign independentemente
             </p>
           </div>
@@ -657,7 +657,7 @@ export function BeforeAfterSlider({
                 {renderSliderOverlay(true)}
               </div>
             </div>
-            <p className="mt-3 text-center font-mono text-[11px] text-zinc-500">
+            <p className="mt-3 text-center font-mono text-[11px] text-zinc-400">
               {hasRealMobileScreenshot
                 ? "Comparando captura Mobile real (390px) vs. Redesign Mobile · scroll proporcional sincronizado"
                 : "Sem captura mobile nativa nesta análise · exibindo Original (Desktop) vs. Redesign (Mobile)"}
@@ -670,7 +670,7 @@ export function BeforeAfterSlider({
           <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 shadow-xl shadow-black/40">
             <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900/80 px-3.5 py-2 text-[11px] font-medium text-zinc-300">
               <span>Original (Captura Real)</span>
-              <span className="font-mono text-[10px] text-zinc-500">1440px</span>
+              <span className="font-mono text-[10px] text-zinc-400">1440px</span>
             </div>
             <div
               style={{ filter: visionFilter }}

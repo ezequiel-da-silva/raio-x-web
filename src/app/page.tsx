@@ -733,7 +733,7 @@ export default function HomePage() {
           </div>
 
           <div className="flex items-center gap-3">
-            <span className="text-xs text-zinc-500 font-mono hidden md:block">
+            <span className="text-xs text-zinc-400 font-mono hidden md:block">
               Playwright · {modelUsed || "Gemini 3.5 Flash Lite"} · SSE
             </span>
             <button
@@ -846,9 +846,9 @@ export default function HomePage() {
               <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/60">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4">
                   <div className="min-w-0 space-y-0.5">
-                    <div className="truncate text-sm sm:text-base font-semibold text-white">
+                    <h2 className="truncate text-sm sm:text-base font-semibold text-white">
                       {screenshotData.title || screenshotData.finalUrl}
-                    </div>
+                    </h2>
                     {screenshotData.finalUrl.startsWith("http") ? (
                       <a
                         href={screenshotData.finalUrl}
@@ -920,7 +920,7 @@ export default function HomePage() {
                 {isLoading && !aiResult && (
                   <div className="border-t border-zinc-800 bg-zinc-950/70 p-4 space-y-3">
                     {screenshotData.fullPageScreenshot && (
-                      <p className="text-center text-[11px] font-mono text-zinc-500">
+                      <p className="text-center text-[11px] font-mono text-zinc-400">
                         Visualizando Página Completa (até 1440×6000) · role dentro da moldura para inspecionar
                       </p>
                     )}

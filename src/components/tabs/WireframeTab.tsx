@@ -533,7 +533,7 @@ export function WireframeTab({
               <span className="text-xs font-semibold text-zinc-100">
                 {blocks.length} {blocks.length === 1 ? "seção mapeada" : "seções mapeadas"}
               </span>
-              <span className="hidden sm:inline font-mono text-[11px] text-zinc-500">
+              <span className="hidden sm:inline font-mono text-[11px] text-zinc-400">
                 · 1440px Desktop
               </span>
               {screenshotBase64 && (
@@ -550,7 +550,7 @@ export function WireframeTab({
             </div>
             {flowSummary && (
               <p className="truncate text-[11px] text-zinc-400">
-                <span className="font-medium text-zinc-500">Fluxo:</span>{" "}
+                <span className="font-medium text-zinc-400">Fluxo:</span>{" "}
                 {flowSummary}
               </p>
             )}
@@ -602,7 +602,7 @@ export function WireframeTab({
               <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400 px-1">
                 <span className="font-semibold text-zinc-200">Versão Atual</span>
                 <div className="flex items-center gap-2">
-                  <span className="font-mono text-zinc-500">
+                  <span className="font-mono text-zinc-400">
                     {activeBlockIndex !== null
                       ? `Seção ${String(activeBlockIndex + 1).padStart(2, "0")} selecionada`
                       : fullPageScreenshotBase64
@@ -692,7 +692,7 @@ export function WireframeTab({
             {isSplit && (
               <div className="flex items-center justify-between text-[11px] text-zinc-400 px-1">
                 <span className="font-semibold text-zinc-200">Arquitetura da Página</span>
-                <span className="font-mono text-zinc-500">
+                <span className="font-mono text-zinc-400">
                   {lockedIndex !== null
                     ? "Clique no card novamente para soltar"
                     : "Passe ou clique para sincronizar"}
@@ -746,9 +746,9 @@ export function WireframeTab({
                       }`}
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
-                        <h4 className="text-sm sm:text-[15px] font-semibold text-zinc-100 leading-snug">
+                        <h3 className="text-sm sm:text-[15px] font-semibold text-zinc-100 leading-snug">
                           {block.label}
-                        </h4>
+                        </h3>
                         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                           {isSplit && !bands[index] && (
                             <span className="rounded-md border border-amber-500/25 bg-amber-950/20 px-2 py-0.5 text-[11px] font-medium text-amber-200/90">

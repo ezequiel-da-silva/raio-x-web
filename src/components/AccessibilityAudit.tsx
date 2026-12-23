@@ -93,7 +93,7 @@ export function AccessibilityAudit({
               <span className={`text-2xl font-bold tabular-nums ${getScoreColor(report.score)}`}>
                 {report.score}
               </span>
-              <span className="text-xs text-zinc-500">/ 100</span>
+              <span className="text-xs text-zinc-400">/ 100</span>
             </span>
           </div>
         )}
@@ -215,7 +215,7 @@ export function AccessibilityAudit({
             </p>
           )}
 
-          <p className="text-[11px] leading-relaxed text-zinc-500">
+          <p className="text-[11px] leading-relaxed text-zinc-400">
             {hiddenCount > 0 &&
               `Mais ${plural(hiddenCount, "problema não listado", "problemas não listados")}. `}
             {(report.contrast_skipped ?? 0) > 0 &&

@@ -143,7 +143,7 @@ export function UrlInputBar({
               placeholder="Cole a URL do site (ex: https://linear.app ou stripe.com)"
               disabled={isLoading}
               aria-label="URL do site para análise"
-              className="w-full bg-transparent text-sm sm:text-base text-zinc-100 placeholder:text-zinc-500 focus:outline-none disabled:opacity-60"
+              className="w-full bg-transparent text-sm sm:text-base text-zinc-100 placeholder:text-zinc-400 focus:outline-none disabled:opacity-60"
             />
           </div>
 
@@ -208,7 +208,7 @@ export function UrlInputBar({
 
         {/* Seletor discreto de modo de captura */}
         <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs">
-          <span className="text-zinc-500">Modo de captura:</span>
+          <span className="text-zinc-400">Modo de captura:</span>
           <div
             role="radiogroup"
             aria-label="Modo de captura da página"
@@ -278,7 +278,7 @@ export function UrlInputBar({
                       ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
                       : isActive
                         ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-200"
-                        : "border-zinc-800 bg-zinc-950/50 text-zinc-500"
+                        : "border-zinc-800 bg-zinc-950/50 text-zinc-400"
                   }`}
                 >
                   <span

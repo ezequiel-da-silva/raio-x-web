@@ -188,7 +188,7 @@ export function UxAuditTab({
                   <span className={`text-3xl font-bold tabular-nums ${style.ring}`}>
                     {Math.round(card.value)}
                   </span>
-                  <span className="text-xs text-zinc-500">/ 100</span>
+                  <span className="text-xs text-zinc-400">/ 100</span>
                 </div>
 
                 <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800">

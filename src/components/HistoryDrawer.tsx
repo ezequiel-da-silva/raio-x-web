@@ -272,7 +272,7 @@ export function HistoryDrawer({
               onChange={(e) => setQuery(e.target.value)}
               aria-label="Buscar no histórico"
               placeholder="Buscar por URL, título ou nicho..."
-              className="w-full bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+              className="w-full bg-transparent text-xs text-zinc-100 placeholder:text-zinc-400 focus:outline-none"
             />
           </div>
 
@@ -304,7 +304,7 @@ export function HistoryDrawer({
                   ? "Nenhuma análise salva ainda"
                   : "Nenhum resultado para o filtro atual"}
               </p>
-              <p className="mt-1 text-xs text-zinc-500">
+              <p className="mt-1 text-xs text-zinc-400">
                 {analyses.length === 0
                   ? "Execute uma análise de URL ou envie um print para salvar automaticamente aqui."
                   : "Tente limpar a busca ou escolher outro tipo de página."}
@@ -349,7 +349,7 @@ export function HistoryDrawer({
                         </span>
                       </div>
 
-                      <p className="truncate text-[11px] text-zinc-500">{item.url}</p>
+                      <p className="truncate text-[11px] text-zinc-400">{item.url}</p>
 
                       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                         <span
@@ -365,7 +365,7 @@ export function HistoryDrawer({
                         <span className="truncate max-w-[140px] rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 text-[10px] text-zinc-400">
                           {item.result.metadata.detected_niche}
                         </span>
-                        <span className="text-[10px] text-zinc-500">
+                        <span className="text-[10px] text-zinc-400">
                           {formatDatePtBr(item.createdAt)}
                         </span>
                       </div>
@@ -412,7 +412,7 @@ export function HistoryDrawer({
                       onClick={() => onDeleteAnalysis(item.id)}
                       title="Excluir análise"
                       aria-label={`Excluir análise: ${item.title || item.url}`}
-                      className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-rose-950/50 hover:text-rose-400 cursor-pointer"
+                      className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-rose-950/50 hover:text-rose-400 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
