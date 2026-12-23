@@ -40,10 +40,10 @@ interface UrlInputBarProps {
 }
 
 const STEPS: { key: AnalysisStage; label: string }[] = [
-  { key: "scraping", label: "Scraping" },
-  { key: "screenshot", label: "Captura 1440×900" },
-  { key: "deterministic", label: "DNA Local" },
-  { key: "analyzing_ai", label: "IA Multimodal" },
+  { key: "scraping", label: "Abrindo site" },
+  { key: "screenshot", label: "Captura" },
+  { key: "deterministic", label: "Cores e fontes" },
+  { key: "analyzing_ai", label: "Auditoria IA" },
   { key: "complete", label: "Concluído" },
 ];
 
@@ -227,7 +227,7 @@ export function UrlInputBar({
               }`}
             >
               <Zap className="h-3.5 w-3.5" />
-              Rápida (Above the Fold)
+              Rápida (Topo da página)
             </button>
             <button
               type="button"
@@ -242,7 +242,7 @@ export function UrlInputBar({
               }`}
             >
               <ScrollText className="h-3.5 w-3.5" />
-              Completa (Com Scroll)
+              Completa (Página inteira)
             </button>
           </div>
         </div>

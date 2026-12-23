@@ -394,7 +394,7 @@ export function WireframeTab({
                       ? `Seção ${String(activeBlockIndex + 1).padStart(2, "0")} selecionada`
                       : fullPageScreenshotBase64
                         ? "Página Completa (passe nos cards)"
-                        : "Above the Fold"}
+                        : "Topo da página"}
                   </span>
                   {lockedIndex !== null && (
                     <button

@@ -355,8 +355,8 @@ export async function POST(request: Request): Promise<Response> {
             status: "scraping",
             message:
               mode === "full"
-                ? "Abrindo site em Chromium headless (1440×900), capturando faixas até 6000px e visão Mobile (390px)..."
-                : "Abrindo site em Chromium headless (1440×900) e removendo overlays...",
+                ? "Abrindo o site e capturando a página inteira (Desktop e Mobile)..."
+                : "Abrindo o site e preparando a captura da primeira tela...",
           });
 
           scrapeResult = await scrapePage(normalizedUrl, mode, (message) => {

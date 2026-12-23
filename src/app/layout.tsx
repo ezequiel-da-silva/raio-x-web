@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Raio-X Web — Engenharia Reversa de Sites com IA",
+  title: "Raio-X Web — Auditoria de UX, UI e Redesign com IA",
   description:
-    "Cole uma URL e extraia DNA visual, wireframe estrutural, auditoria de UX e proposta de redesign do Hero em segundos.",
+    "Cole uma URL ou envie um print para receber auditoria de UX e acessibilidade, DNA visual, wireframe estrutural e uma proposta de redesign interativo.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

@@ -1,36 +1,61 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Raio-X Web
 
-## Getting Started
+Auditoria de UX, UI, acessibilidade e proposta de redesign com IA a partir de qualquer URL ou print de tela.
 
-First, run the development server:
+## O que a ferramenta faz
+
+- **Auditoria UX e Acessibilidade (WCAG):** avalia hierarquia, contraste e clareza com IA, além de rodar verificações locais de contraste, textos alternativos, headings, nomes acessíveis e tamanho de alvos de toque, com sugestões de microcopy e melhorias rápidas.
+- **DNA Visual:** extrai paleta semântica, fontes, escala tipográfica, cantos arredondados (`border-radius`) e snippets prontos para Tailwind CSS e variáveis CSS.
+- **Wireframe Estrutural:** mapeia as seções da página com coordenadas reais do DOM, visão dividida com pinos interativos e link direto da auditoria para a seção correspondente.
+- **Redesign Interativo (Desktop e Mobile):** gera uma proposta em HTML + Tailwind CSS com comparador Antes/Depois (Cortina e Lado a Lado), simulador de daltonismo, zona do polegar no celular e exportação do código.
+- **Histórico, Comparação e Blueprint:** salva análises localmente no navegador (IndexedDB), permite comparar dois sites lado a lado e gerar um Blueprint Consolidado (A + B) exportável em Markdown.
+
+## Modos de análise
+
+- **Rápida (Topo da página):** captura a primeira tela (`1440×900`) e gera auditoria, DNA Visual, Wireframe e Redesign em uma única chamada.
+- **Completa (Página inteira):** captura até `6000px` no Desktop e a visão Mobile (`390px`), libera imediatamente DNA Visual, Wireframe e Auditoria UX, e gera o Redesign em partes de até 2 seções por vez — com salvamento incremental, pausa automática no limite por minuto do Gemini e botão **"Continuar a partir daqui"**.
+- **Enviar print:** analisa uma imagem enviada manualmente (PNG, JPEG ou WebP até 5 MB), útil para páginas atrás de login ou bloqueio anti-bot.
+
+## Como rodar localmente
+
+### Pré-requisitos
+
+- Node.js 20+
+- Uma chave da API do Google Gemini (`GEMINI_API_KEY`)
+
+### Instalação e execução
+
+1. Instale as dependências:
+
+```bash
+npm install
+```
+
+2. Crie o arquivo `.env.local` na raiz do projeto com a sua chave do Gemini:
+
+```env
+GEMINI_API_KEY=sua_chave_aqui
+```
+
+3. Inicie o servidor de desenvolvimento:
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Abra [http://localhost:3000](http://localhost:3000) no navegador.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Comandos úteis
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+- `npm run dev` — servidor de desenvolvimento
+- `npm run build` — build de produção
+- `npm run start` — executa o build de produção
+- `npm run lint` — executa o ESLint
 
-## Learn More
+## Deploy na Vercel
 
-To learn more about Next.js, take a look at the following resources:
+O projeto está configurado para rodar na Vercel usando `@sparticuz/chromium` em ambiente serverless (e Playwright completo localmente), com `maxDuration = 60` nas rotas de análise e geração. Basta configurar a variável de ambiente `GEMINI_API_KEY` nas configurações do projeto na Vercel.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Arquitetura
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Para detalhes técnicos sobre rotas, pipeline SSE, Redesign em partes, caches e persistência em IndexedDB, consulte [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

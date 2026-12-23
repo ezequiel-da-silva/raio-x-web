@@ -11,10 +11,10 @@ Não edite código da aplicação durante a auditoria. Apenas teste, colete evid
 
 1. **Preparação no Browser (`cursor-ide-browser`)**
    - Navegue para `http://localhost:3000`, faça `browser_lock({ action: "lock" })` e capture `browser_snapshot`.
-   - Selecione o modo **Completa (Com Scroll)**, preencha a URL solicitada pelo usuário (padrão: `https://stripe.com/br`) e clique em **Analisar**.
+   - Selecione o modo **Completa (Página inteira)**, preencha a URL solicitada pelo usuário (padrão: `https://stripe.com/br`) e clique em **Analisar**.
 
-2. **Medição do Pipeline SSE**
-   - Acompanhe os tempos de cada fase (scraping, Chamada 1 estrutural, Chamada 2 redesign HTML e tempo total) e verifique nos logs do servidor se houve fallback de modelo, `hasFooter`, `hasLogoAsset`, `extractedImagesCount` e `finishReason`.
+2. **Medição do Pipeline SSE e Redesign em Partes**
+   - Acompanhe os tempos de cada fase: `/api/analyze` (captura + análise estrutural encerrando em `ai_analysis_complete`) e cada chamada sequencial a `/api/redesign-part` (partes de até 2 blocos). Verifique nos logs do servidor se houve fallback de modelo, `hasCrop`, `repaired` e `finishReason`.
 
 3. **Validação das 4 Abas**
    - **Redesign**:

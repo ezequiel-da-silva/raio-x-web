@@ -420,15 +420,15 @@ export default function HomePage() {
       setStage("screenshot");
       setStatusMessage(
         data.fullPageScreenshot
-          ? "Capturas Hero + Página Completa concluídas. Extraindo cores e fontes..."
-          : "Captura Above the Fold concluída. Extraindo cores e fontes..."
+          ? "Captura da página inteira concluída. Extraindo cores e fontes..."
+          : "Captura da primeira tela concluída. Extraindo cores e fontes..."
       );
     } else if (eventName === "deterministic") {
       const data = payload as DeterministicAnalysis;
       latestDeterministicRef.current = data;
       setDeterministic(data);
       setStage("deterministic");
-      setStatusMessage("DNA local extraído. Iniciando análise multimodal com Gemini...");
+      setStatusMessage("Cores e fontes extraídas. Iniciando auditoria com IA...");
     } else if (eventName === "ai_analysis_complete") {
       // Evento final do modo Completa: o Redesign segue em partes, com a tela já liberada
       hasFinalEventRef.current = true;
@@ -492,7 +492,7 @@ export default function HomePage() {
         setDeterministic(null);
         setActiveTab("redesign");
         setStage("scraping");
-        setStatusMessage("Conectando ao servidor e iniciando navegador headless...");
+        setStatusMessage("Abrindo o site para captura...");
       } else {
         setStage("analyzing_ai");
         setStatusMessage("Reaproveitando captura em cache e consultando Gemini...");
@@ -799,7 +799,7 @@ export default function HomePage() {
                 Raio-X Web
               </span>
               <span className="ml-2 hidden sm:inline-block rounded-full border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-xs font-medium text-zinc-400">
-                1 URL → Ativos &amp; Insights
+                Auditoria UX/UI + Redesign
               </span>
             </div>
           </div>
@@ -827,11 +827,11 @@ export default function HomePage() {
         <section className="mx-auto max-w-3xl text-center space-y-5">
           <div className="space-y-2.5">
             <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
-              Engenharia Reversa de Sites em Segundos
+              Auditoria de UX, UI e Redesign com IA
             </h1>
             <p className="text-sm sm:text-base text-zinc-400">
-              Extraia tokens de cor, tipografia, wireframe estrutural, auditoria de UX e um
-              redesign interativo (Desktop e Mobile) a partir de qualquer URL.
+              Cole uma URL ou envie um print para auditar acessibilidade, cores, tipografia e
+              estrutura da página — e explorar uma proposta de redesign em Desktop e Mobile.
             </p>
           </div>
 
@@ -989,8 +989,8 @@ export default function HomePage() {
                         }
                         alt={
                           screenshotData.fullPageScreenshot
-                            ? `Captura Página Completa de ${screenshotData.finalUrl}`
-                            : `Captura Above the Fold de ${screenshotData.finalUrl}`
+                            ? `Captura da página inteira de ${screenshotData.finalUrl}`
+                            : `Captura da primeira tela de ${screenshotData.finalUrl}`
                         }
                         className="w-full h-auto block object-cover object-top"
                       />
