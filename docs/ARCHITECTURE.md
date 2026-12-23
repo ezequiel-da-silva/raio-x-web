@@ -32,6 +32,7 @@ Todas as rotas de IA definem `export const maxDuration = 60` e **não** exportam
   4. `ai_analysis_complete` (evento final do modo `full`): entrega DNA Visual, Wireframe, Auditoria UX e `design_rationale` com `html_tailwind: ""`. A tela é liberada imediatamente e o navegador assume a geração do Redesign em partes.
   5. `ai_complete` (evento final do modo `fold`): entrega o resultado completo incluindo `redesign_hero.html_tailwind` e `modelUsed`.
   6. `error`: erro classificado (`INVALID_URL`, `TIMEOUT`, `AI_OVERLOADED`, `AI_RATE_LIMIT`, etc.) sem expor mensagens técnicas internas ao usuário.
+- **`POST /api/analyze-capture` (`src/app/api/analyze-capture/route.ts`)**: análise estrutural de uma captura pronta. Quando sobram menos de 28s em `/api/analyze`, ele termina em `capture_ready` (`{ domTree }`) e o navegador chama esta rota com as faixas (reduzidas por `shrinkTilesForRequest` se passarem de 3,6 MB) e os dados da captura. Devolve o mesmo conteúdo de `ai_analysis_complete`, em JSON, ou `{ code, message }`.
 - **`POST /api/redesign-part` (`src/app/api/redesign-part/route.ts`)**: rota stateless que recebe o contexto de 1 parte (1 ou 2 blocos do wireframe, paleta, fontes, diretriz, recorte JPEG opcional e HTML da parte 1 como referência de estilo a partir da parte 2), valida limites de tamanho via `RedesignPartRequestSchema` e devolve `{ html, modelUsed }` ou `{ code, retryAfterMs? }`.
 - **`POST /api/analyze-image` (`src/app/api/analyze-image/route.ts`)**: analisa um print enviado manualmente (PNG/JPEG/WebP até 5 MB) via chamada única do Gemini.
 - **`POST /api/blueprint` (`src/app/api/blueprint/route.ts`)**: gera o Blueprint Consolidado (A + B) a partir de duas análises salvas.
@@ -42,7 +43,8 @@ Todas as rotas de IA definem `export const maxDuration = 60` e **não** exportam
   - Valida URL contra SSRF (`normalizeTargetUrl`), faz 1 retry automático (~1s) em falhas transitórias de DNS/rede e serializa a inicialização do executável Chromium para evitar `ETXTBSY` em ambiente serverless.
   - Modo `fold`: só a primeira tela (`1440×900`). Modo `full`: página inteira no Desktop (`1440px`) e no Mobile (`390px`), sem limite fixo de altura.
   - **Faixas por altura (`src/lib/capture/tiles.ts`)**: a página é fotografada em faixas de 1.200 a 2.000px, porque o Chromium falha em imagens muito altas e a IA perde nitidez. As mesmas faixas servem à tela (`CaptureImage`), à IA e ao recorte do Redesign. **Faixa não é seção**: um corte pode cair no meio de uma seção.
-  - **Teto de tempo**: `CAPTURE_BUDGET_MS` (20s) para Desktop e Mobile. Se acabar, fica o que já foi capturado, com `isPartialCapture` e `capturedPct` (e `mobileCapturedPct`).
+  - **Janela na altura da página** (`expandViewport`): evita que o Chromium refaça o layout a cada faixa (mais de 1s por foto na CPU da Vercel). Fixa antes a altura das seções em `100vh` e volta ao método lento se o layout mudar.
+  - **Teto de tempo**: `CAPTURE_BUDGET_MS` (45s) para Desktop e Mobile. O log `[Scraper] Tempos acumulados` mostra o que demorou em produção. Se acabar, fica o que já foi capturado, com `isPartialCapture` e `capturedPct` (e `mobileCapturedPct`).
   - As fotos usam `animations: "disabled"` e `reducedMotion: "reduce"`; sem isso, conteúdo com animação de entrada sai invisível ou pela metade.
   - Extrai `assets: PageAssets` (`logoUrl`, seções reais do DOM com `topPct`/`heightPct` e até 4 imagens relevantes por seção) e `captureInfo: CaptureInfo` (`isPartialCapture`, `capturedPct`, `capturedHeight`, `totalHeight`).
 - **Auditoria WCAG determinística (sem IA)**:

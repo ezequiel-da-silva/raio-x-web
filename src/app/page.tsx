@@ -23,11 +23,13 @@ import {
 } from "lucide-react";
 import type { AnalysisResult } from "@/lib/ai/schema";
 import { getActionText } from "@/lib/ai/actions";
+import { shrinkTilesForRequest } from "@/lib/capture/shrink";
 import { toTiles, type CaptureTile } from "@/lib/capture/tiles";
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
 import type {
   AccessibilityReport,
   CaptureInfo,
+  DomNodeSummary,
   PageAssets,
 } from "@/lib/scraper/browser";
 import {
@@ -232,6 +234,8 @@ export default function HomePage() {
   // Histórico pode estar um passo atrás, e um item excluído ainda pode ser restaurado
   const latestResultsRef = useRef(new Map<string, AnalysisResult>());
   const hasFinalEventRef = useRef(false);
+  // Captura pronta à espera da análise com IA; guardada até ela terminar, para tentar de novo
+  const pendingDomTreeRef = useRef<DomNodeSummary[] | null>(null);
 
   // Incrementa a cada resultado pronto, para rolar até as abas depois da renderização
   const [resultsReadyCount, setResultsReadyCount] = useState(0);
@@ -438,6 +442,9 @@ export default function HomePage() {
       setDeterministic(data);
       setStage("deterministic");
       setStatusMessage("Cores e fontes extraídas. Iniciando auditoria com IA...");
+    } else if (eventName === "capture_ready") {
+      // A captura usou o tempo do pedido: a análise com IA segue em outro (requestCaptureAnalysis)
+      pendingDomTreeRef.current = (payload as { domTree: DomNodeSummary[] }).domTree;
     } else if (eventName === "ai_analysis_complete") {
       // Evento final do modo Completa: o Redesign segue em partes, com a tela já liberada
       hasFinalEventRef.current = true;
@@ -476,6 +483,45 @@ export default function HomePage() {
     [generateRedesignParts, handleRunFailure, saveCurrentRun]
   );
 
+  /** Pede a análise estrutural da captura em tela, quando ela não coube no pedido da captura. */
+  const requestCaptureAnalysis = useCallback(
+    async (signal: AbortSignal) => {
+      const shot = latestScreenshotRef.current;
+      const domTree = pendingDomTreeRef.current;
+      if (!shot?.captureTiles || !domTree) return;
+      setStage("analyzing_ai");
+      setStatusMessage("Página capturada. Gerando DNA visual, wireframe e auditoria de UX com Gemini...");
+
+      const response = await fetch("/api/analyze-capture", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: shot.finalUrl,
+          title: shot.title,
+          tiles: await shrinkTilesForRequest(shot.captureTiles),
+          sections: shot.assets?.sections ?? [],
+          captureInfo: shot.captureInfo,
+          domTree,
+          deterministic: latestDeterministicRef.current,
+          accessibility: shot.accessibility,
+        }),
+        signal,
+      });
+      // Erros da plataforma (ex.: 504 da Vercel) não vêm em JSON
+      const data = await response.json().catch(() => null);
+      signal.throwIfAborted();
+      if (response.ok && data) {
+        pendingDomTreeRef.current = null;
+        handleSseBlock(`event: ai_analysis_complete\ndata: ${JSON.stringify(data)}`);
+      } else {
+        handleRunFailure(
+          data?.message || "A IA não respondeu a tempo. Tente novamente em alguns instantes."
+        );
+      }
+    },
+    [handleRunFailure, handleSseBlock]
+  );
+
   const handleAnalyze = useCallback(
     async (url: string, options?: { reuseScrape?: boolean }) => {
       const reuseScrape = Boolean(options?.reuseScrape);
@@ -492,6 +538,7 @@ export default function HomePage() {
       setErrorMessage(null);
 
       if (!reuseScrape) {
+        pendingDomTreeRef.current = null;
         savedEntryRef.current = null;
         setAiResult(null);
         setModelUsed(null);
@@ -508,6 +555,11 @@ export default function HomePage() {
       }
 
       try {
+        if (pendingDomTreeRef.current) {
+          await requestCaptureAnalysis(controller.signal);
+          return;
+        }
+
         const response = await fetch("/api/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -541,6 +593,10 @@ export default function HomePage() {
         if (buffer.trim()) {
           handleSseBlock(buffer);
         }
+        if (pendingDomTreeRef.current) {
+          await requestCaptureAnalysis(controller.signal);
+          return;
+        }
         if (!hasFinalEventRef.current) {
           throw new Error("A conexão foi interrompida antes do fim da análise.");
         }
@@ -559,7 +615,7 @@ export default function HomePage() {
         }
       }
     },
-    [handleRunFailure, handleSseBlock, mode, resetRedesignQueue]
+    [handleRunFailure, handleSseBlock, mode, requestCaptureAnalysis, resetRedesignQueue]
   );
 
   const handleUploadImage = useCallback(
@@ -586,6 +642,7 @@ export default function HomePage() {
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
+      pendingDomTreeRef.current = null;
       savedEntryRef.current = null;
       setComparePair(null);
       setErrorMessage(null);
@@ -691,6 +748,7 @@ export default function HomePage() {
       title: saved.title,
       finalUrl: saved.url,
     };
+    pendingDomTreeRef.current = null;
     savedEntryRef.current = { id: saved.id, createdAt: saved.createdAt };
     latestScreenshotRef.current = savedScreenshot;
     latestDeterministicRef.current = saved.deterministic ?? null;

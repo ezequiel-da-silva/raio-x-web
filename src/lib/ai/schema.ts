@@ -1,5 +1,8 @@
 import { z } from "zod";
+import { CAPTURE_REQUEST_LIMITS } from "@/lib/capture/limits";
 import { REDESIGN_PART_LIMITS } from "@/lib/redesign/limits";
+
+const WCAG_LEVELS = ["AAA", "AA", "AA Large", "Fail"] as const;
 
 export const PageTypeSchema = z.enum([
   "homepage",
@@ -221,8 +224,111 @@ export const ConsolidatedBlueprintSchema = z.object({
   markdown_export: z.string().optional(),
 });
 
+const pixels = z.number().min(-10_000_000).max(10_000_000);
+const cssValue = z.string().max(400);
+
+/** Captura pronta que o navegador devolve ao servidor para a análise estrutural (modo Completa). */
+export const AnalyzeCaptureRequestSchema = z.object({
+  url: z.string().max(4_096),
+  title: z.string().max(1_000),
+  tiles: z
+    .array(z.object({ data: z.string().min(1), height: z.number().int().positive() }))
+    .min(1)
+    .max(CAPTURE_REQUEST_LIMITS.tiles)
+    .refine(
+      (tiles) =>
+        tiles.reduce((total, tile) => total + tile.data.length, 0) <=
+        CAPTURE_REQUEST_LIMITS.tilesBase64,
+      "Captura acima do limite."
+    ),
+  sections: z
+    .array(
+      z.object({
+        index: z.number().int().min(0),
+        tag: z.string().max(40),
+        labelHint: z.string().max(300),
+        topPct: z.number().min(0).max(100),
+        heightPct: z.number().min(0).max(100),
+      })
+    )
+    .max(50),
+  captureInfo: z
+    .object({
+      isPartialCapture: z.boolean(),
+      capturedPct: z.number(),
+      capturedHeight: z.number(),
+      totalHeight: z.number(),
+    })
+    .optional(),
+  domTree: z
+    .array(
+      z.object({
+        tag: z.string().max(40),
+        text: z.string().max(300),
+        isInteractive: z.boolean().optional(),
+        boundingBox: z.object({ x: pixels, y: pixels, width: pixels, height: pixels }),
+        computedStyle: z.object({
+          color: cssValue,
+          backgroundColor: cssValue,
+          fontSize: cssValue,
+          fontWeight: cssValue,
+          borderRadius: cssValue,
+          fontFamily: z.string().max(1_000),
+        }),
+      })
+    )
+    .max(400),
+  deterministic: z.object({
+    dominantColors: z
+      .array(
+        z.object({
+          hex: z.string().max(20),
+          count: z.number(),
+          percentage: z.number(),
+          role: z.enum(["background", "text", "mixed"]),
+          contrastOnWhite: z.number(),
+          contrastOnDark: z.number(),
+          wcagOnWhite: z.enum(WCAG_LEVELS),
+          wcagOnDark: z.enum(WCAG_LEVELS),
+        })
+      )
+      .max(50),
+    textColors: z.array(z.object({ hex: z.string().max(20), count: z.number() })).max(50).optional(),
+    surfaceColor: z.string().max(20).optional(),
+    fonts: z.array(z.string().max(300)).max(50),
+    fontSizes: z.array(z.string().max(300)).max(50),
+    borderRadii: z.array(z.string().max(300)).max(50),
+    elementsAnalyzed: z.number(),
+    summary: z.string().max(3_000),
+  }),
+  accessibility: z
+    .object({
+      score: z.number(),
+      total_issues: z.number(),
+      critical_count: z.number(),
+      warning_count: z.number(),
+      issues: z
+        .array(
+          z.object({
+            id: z.string().max(200),
+            rule: z.enum(["contrast", "image_alt", "accessible_name", "headings", "target_size"]),
+            severity: z.enum(["critical", "warning"]),
+            element: z.string().max(1_000),
+            message: z.string().max(1_000),
+            occurrences: z.number().optional(),
+            section_index: z.number().optional(),
+            suggested_css: z.string().max(1_000).optional(),
+          })
+        )
+        .max(200),
+      contrast_skipped: z.number().optional(),
+    })
+    .optional(),
+});
+
 export type AnalysisResult = z.infer<typeof AnalysisResultSchema>;
 export type RedesignPart = z.infer<typeof RedesignPartSchema>;
+export type AnalyzeCaptureRequest = z.infer<typeof AnalyzeCaptureRequestSchema>;
 export type RedesignPartRequest = z.infer<typeof RedesignPartRequestSchema>;
 export type StructuralAnalysisResult = Omit<
   AnalysisResult,

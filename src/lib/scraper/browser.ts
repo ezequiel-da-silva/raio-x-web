@@ -125,10 +125,13 @@ const NETWORK_IDLE_CAP_MS = 1_500;
 const VIEWPORT = { width: 1440, height: 900 };
 const MOBILE_VIEWPORT = { width: 390, height: 844 };
 
-// Teto da captura no modo Completa, para sobrar tempo para a IA dentro dos 60s da Vercel
-const CAPTURE_BUDGET_MS = 20_000;
+// Teto da captura no modo Completa, dentro dos 60s da Vercel. Quando ela demora, a IA roda em
+// outra requisição (/api/analyze-capture), com tempo próprio
+const CAPTURE_BUDGET_MS = 45_000;
 // Parte do teto reservada para ler o DOM e capturar o Mobile
-const AFTER_DESKTOP_RESERVE_MS = 4_000;
+const AFTER_DESKTOP_RESERVE_MS = 12_000;
+// Acima de ~16.384px o Chromium não desenha a janela inteira
+const MAX_VIEWPORT_HEIGHT = 16_000;
 // Um site lento para abrir ainda tem este tempo para rolar e capturar
 const MIN_DESKTOP_CAPTURE_MS = 5_000;
 const MAX_DOM_SECTIONS = 24;
@@ -449,15 +452,84 @@ async function scrollThroughPage(
 }
 
 /**
+ * Abre a janela na altura da página. Sem isso, o Chromium refaz o layout inteiro a cada faixa, o
+ * que na CPU da Vercel leva mais de 1s por foto. Fixa antes a altura das seções que dependem da
+ * janela (100vh). Devolve false, com tudo desfeito, se o layout ainda assim mudar.
+ */
+async function expandViewport(page: Page, width: number, pageHeight: number): Promise<boolean> {
+  await page.evaluate(() => {
+    const heights = new Map<HTMLElement, number>();
+    for (const el of document.body.querySelectorAll<HTMLElement>("*")) {
+      const { height } = el.getBoundingClientRect();
+      if (height >= 300 && el.style) heights.set(el, height);
+    }
+    (window as unknown as { __rxHeights?: Map<HTMLElement, number> }).__rxHeights = heights;
+  });
+  await page.setViewportSize({ width, height: Math.min(pageHeight, MAX_VIEWPORT_HEIGHT) });
+  await page.waitForTimeout(100);
+
+  await page.evaluate(() => {
+    const heights = (window as unknown as { __rxHeights?: Map<HTMLElement, number> }).__rxHeights;
+    if (!heights) return;
+    const hasChanged = (el: Element) => {
+      const before = heights.get(el as HTMLElement);
+      return before !== undefined && Math.abs(el.getBoundingClientRect().height - before) > 1;
+    };
+    for (let round = 0; round < 3; round++) {
+      // Só os elementos mais internos: os de fora voltam ao tamanho junto com eles
+      const changed = Array.from(heights.keys()).filter(
+        (el) => hasChanged(el) && !Array.from(el.children).some(hasChanged)
+      );
+      if (changed.length === 0) break;
+      for (const el of changed) {
+        if (!el.hasAttribute("data-rx-style")) {
+          el.setAttribute("data-rx-style", el.getAttribute("style") ?? "");
+        }
+        el.style.setProperty("box-sizing", "border-box", "important");
+        for (const property of ["height", "min-height", "max-height"]) {
+          el.style.setProperty(property, `${heights.get(el)}px`, "important");
+        }
+      }
+    }
+  });
+
+  return Math.abs((await getPageHeight(page)) - pageHeight) <= 2;
+}
+
+async function restoreViewport(page: Page, viewport: { width: number; height: number }) {
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll("[data-rx-style]")) {
+      const style = el.getAttribute("data-rx-style");
+      if (style) el.setAttribute("style", style);
+      else el.removeAttribute("style");
+      el.removeAttribute("data-rx-style");
+    }
+  });
+  await page.setViewportSize(viewport);
+  await page.waitForTimeout(100);
+}
+
+/**
  * Fotografa a página em faixas, sem depender de uma imagem única (o Chromium falha acima de
  * ~16.384px). Para no prazo e devolve o que já foi capturado.
  */
 async function captureInTiles(
   page: Page,
-  options: { width: number; pageHeight: number; quality: number; deadline: number }
+  options: {
+    viewport: { width: number; height: number };
+    /** Até onde fotografar; menor que a página quando a rolagem não chegou ao fim. */
+    targetHeight: number;
+    pageHeight: number;
+    quality: number;
+    deadline: number;
+  }
 ): Promise<CaptureTile[]> {
+  const { viewport } = options;
+  const isExpanded = await expandViewport(page, viewport.width, options.pageHeight);
+  if (!isExpanded) await restoreViewport(page, viewport);
+
   const tiles: CaptureTile[] = [];
-  for (const { y, height } of planTiles(options.pageHeight)) {
+  for (const { y, height } of planTiles(options.targetHeight)) {
     const remainingMs = options.deadline - Date.now();
     if (tiles.length > 0 && remainingMs < 300) break;
     try {
@@ -468,7 +540,7 @@ async function captureInTiles(
         // Leva as animações ao estado final; sem isso, blocos com efeito de entrada somem
         animations: "disabled",
         fullPage: true,
-        clip: { x: 0, y, width: options.width, height },
+        clip: { x: 0, y, width: viewport.width, height },
         timeout: Math.max(tiles.length > 0 ? 300 : 3_000, remainingMs),
       });
       tiles.push({ data: buffer.toString("base64"), height });
@@ -478,6 +550,7 @@ async function captureInTiles(
       break;
     }
   }
+  if (isExpanded) await restoreViewport(page, viewport);
   return tiles;
 }
 
@@ -487,9 +560,16 @@ export async function scrapePage(
   onProgress?: (message: string) => void
 ): Promise<ScrapeResult> {
   const url = normalizeTargetUrl(rawUrl);
-  const captureDeadline = Date.now() + CAPTURE_BUDGET_MS;
+  const startedAt = Date.now();
+  const captureDeadline = startedAt + CAPTURE_BUDGET_MS;
+  // Segundos acumulados ao fim de cada etapa, para saber nos logs o que demorou em produção
+  const timings: Record<string, number> = {};
+  const mark = (step: string) => {
+    timings[step] = Number(((Date.now() - startedAt) / 1000).toFixed(1));
+  };
 
   const browser = await launchBrowser();
+  mark("navegador");
 
   try {
     const context = await browser.newContext({
@@ -567,6 +647,8 @@ export async function scrapePage(
       })
       .catch(() => undefined);
 
+    mark("pagina");
+
     // 1. Limpa overlays/banners de cookies antes do screenshot
     const hiddenOverlays = await page.evaluate(hideOverlaysBeforeScreenshot);
     await page.waitForTimeout(250);
@@ -602,6 +684,8 @@ export async function scrapePage(
         stepDelayMs: 130,
       });
 
+      mark("rolagem");
+
       // Limpa de novo popups e banners que abriram durante a rolagem
       await page.evaluate(hideOverlaysBeforeScreenshot);
       await page.waitForTimeout(150);
@@ -610,11 +694,13 @@ export async function scrapePage(
       // O que a rolagem não alcançou pode ter conteúdo ainda não carregado
       const targetHeight = Math.max(VIEWPORT.height, Math.min(totalHeight, reachedHeight));
       captureTiles = await captureInTiles(page, {
-        width: VIEWPORT.width,
-        pageHeight: targetHeight,
+        viewport: VIEWPORT,
+        targetHeight,
+        pageHeight: totalHeight,
         quality: 50,
         deadline: desktopDeadline,
       });
+      mark("faixasDesktop");
       if (captureTiles.length === 0) {
         throw new Error("Timeout ao capturar a página.");
       }
@@ -1080,6 +1166,8 @@ export async function scrapePage(
       console.warn("[Scraper] Auditoria de acessibilidade ignorada:", err);
     }
 
+    mark("dom");
+
     // 3b. No modo "full", captura também o Mobile real, no tempo que sobrar
     if (mode === "full" && Date.now() < captureDeadline) {
       try {
@@ -1093,7 +1181,8 @@ export async function scrapePage(
 
         const mobileHeight = Math.max(MOBILE_VIEWPORT.height, await getPageHeight(page));
         const tiles = await captureInTiles(page, {
-          width: MOBILE_VIEWPORT.width,
+          viewport: MOBILE_VIEWPORT,
+          targetHeight: mobileHeight,
           pageHeight: mobileHeight,
           quality: 60,
           deadline: captureDeadline,
@@ -1115,6 +1204,13 @@ export async function scrapePage(
     // 4. Sanitiza o DOM (remove script, style, SVGs gigantes e data-*)
     const sanitizeStats = await page.evaluate(sanitizeDomInPage);
     const finalUrl = page.url();
+    mark("mobile");
+    console.log("[Scraper] Tempos acumulados (s):", {
+      ...timings,
+      faixas: captureTiles?.length ?? 0,
+      faixasMobile: mobileTiles?.length ?? 0,
+      capturedPct: captureInfo?.capturedPct,
+    });
     const warning = detectBotOrLoginWall(url, finalUrl, title, domTree.length);
 
     return {
