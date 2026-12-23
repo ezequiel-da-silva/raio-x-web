@@ -24,21 +24,31 @@ import {
 import type { AnalysisResult } from "@/lib/ai/schema";
 import { getActionText } from "@/lib/ai/actions";
 import { shrinkTilesForRequest } from "@/lib/capture/shrink";
+import { CAPTURE_CHUNK_HEIGHT } from "@/lib/capture/limits";
 import { toTiles, type CaptureTile } from "@/lib/capture/tiles";
-import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
+import {
+  runDeterministicAnalysis,
+  type DeterministicAnalysis,
+} from "@/lib/analyzer/deterministic";
 import type {
   AccessibilityReport,
+  CaptureChunkCookie,
   CaptureInfo,
   DomNodeSummary,
   PageAssets,
+  ScrapeResult,
 } from "@/lib/scraper/browser";
 import {
   clearHistory,
   deleteAnalysis,
+  deleteCaptureDraft,
   generateId,
+  getLatestCaptureDraft,
   listAnalyses,
   saveAnalysis,
+  saveCaptureDraft,
   updateAnalysisResult,
+  type CaptureDraft,
   type SavedAnalysis,
 } from "@/lib/storage/history";
 import { getRedesignParts } from "@/lib/redesign/parts";
@@ -55,6 +65,24 @@ import { VisualDnaTab } from "@/components/tabs/VisualDnaTab";
 import { WireframeTab } from "@/components/tabs/WireframeTab";
 import { UxAuditTab } from "@/components/tabs/UxAuditTab";
 import { RedesignTab } from "@/components/tabs/RedesignTab";
+
+interface CaptureChunkResponse {
+  tiles: CaptureTile[];
+  capturedEnd: number;
+  totalHeight: number;
+  isComplete: boolean;
+  signature: string;
+  cookies: CaptureChunkCookie[];
+  finalUrl: string;
+  title: string;
+  screenshotBase64?: string;
+  assets?: PageAssets;
+  domTree?: DomNodeSummary[];
+  accessibility?: AccessibilityReport;
+  pageBackground?: string;
+  loadedFonts?: string[];
+  warning?: { code: string; message: string };
+}
 
 type TabId = "visual_dna" | "wireframe" | "ux_audit" | "redesign";
 
@@ -97,6 +125,79 @@ function describeQueueStatus(status: RedesignQueueStatus): string {
     case "idle":
       return "";
   }
+}
+
+function draftCaptureInfo(draft: CaptureDraft): CaptureInfo | undefined {
+  if (!draft.totalHeight && !draft.desktopHeight) return undefined;
+  const total = Math.max(draft.totalHeight, draft.desktopHeight, 1);
+  const info: CaptureInfo = {
+    isPartialCapture: total > draft.desktopHeight + 40,
+    capturedPct: Math.min(
+      100,
+      Math.max(1, Math.round((draft.desktopHeight / total) * 100))
+    ),
+    capturedHeight: draft.desktopHeight,
+    totalHeight: total,
+  };
+  if (draft.mobileTotalHeight > draft.mobileHeight + 40) {
+    info.mobileCapturedPct = Math.min(
+      100,
+      Math.max(1, Math.round((draft.mobileHeight / Math.max(1, draft.mobileTotalHeight)) * 100))
+    );
+  }
+  return info;
+}
+
+function draftToScreenshot(draft: CaptureDraft): ScreenshotPayload {
+  return {
+    screenshot: draft.screenshot,
+    captureTiles: draft.desktopTiles.length ? draft.desktopTiles : undefined,
+    mobileTiles: draft.mobileTiles.length ? draft.mobileTiles : undefined,
+    assets: draft.assets,
+    captureInfo: draftCaptureInfo(draft),
+    accessibility: draft.accessibility,
+    title: draft.title,
+    finalUrl: draft.finalUrl,
+    warning: draft.warning,
+  };
+}
+
+function applyChunkToDraft(
+  draft: CaptureDraft,
+  device: "desktop" | "mobile",
+  res: CaptureChunkResponse
+): CaptureDraft {
+  if (device === "desktop") {
+    return {
+      ...draft,
+      desktopTiles: [...draft.desktopTiles, ...res.tiles],
+      desktopHeight: res.capturedEnd,
+      totalHeight: res.totalHeight,
+      signature: res.signature,
+      cookies: res.cookies,
+      finalUrl: res.finalUrl || draft.finalUrl,
+      title: res.title || draft.title,
+      screenshot: res.screenshotBase64 || draft.screenshot,
+      desktopComplete: res.isComplete,
+      assets: res.assets ?? draft.assets,
+      domTree: res.domTree ?? draft.domTree,
+      accessibility: res.accessibility ?? draft.accessibility,
+      pageBackground: res.pageBackground ?? draft.pageBackground,
+      loadedFonts: res.loadedFonts ?? draft.loadedFonts,
+      warning: res.warning ?? draft.warning,
+    };
+  }
+  return {
+    ...draft,
+    mobileTiles: [...draft.mobileTiles, ...res.tiles],
+    mobileHeight: res.capturedEnd,
+    mobileTotalHeight: res.totalHeight,
+    mobileSignature: res.signature,
+    mobileCookies: res.cookies,
+    mobileComplete: res.isComplete,
+    finalUrl: res.finalUrl || draft.finalUrl,
+    title: res.title || draft.title,
+  };
 }
 
 function buildSingleAnalysisMarkdown(
@@ -236,6 +337,9 @@ export default function HomePage() {
   const hasFinalEventRef = useRef(false);
   // Captura pronta à espera da análise com IA; guardada até ela terminar, para tentar de novo
   const pendingDomTreeRef = useRef<DomNodeSummary[] | null>(null);
+  // Captura em lotes salva no navegador; se a aba fechar, ela pode ser retomada daqui
+  const [captureDraft, setCaptureDraft] = useState<CaptureDraft | null>(null);
+  const captureDraftRef = useRef<CaptureDraft | null>(null);
 
   // Incrementa a cada resultado pronto, para rolar até as abas depois da renderização
   const [resultsReadyCount, setResultsReadyCount] = useState(0);
@@ -294,6 +398,19 @@ export default function HomePage() {
     let isCancelled = false;
     listAnalyses().then((items) => {
       if (!isCancelled) setHistory(items);
+    });
+    return () => {
+      isCancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let isCancelled = false;
+    getLatestCaptureDraft().then((draft) => {
+      if (!isCancelled && draft) {
+        captureDraftRef.current = draft;
+        setCaptureDraft(draft);
+      }
     });
     return () => {
       isCancelled = true;
@@ -457,6 +574,11 @@ export default function HomePage() {
       setStage("complete");
       setStatusMessage("DNA Visual, Wireframe e Auditoria UX prontos.");
       setResultsReadyCount((n) => n + 1);
+      if (captureDraftRef.current) {
+        void deleteCaptureDraft(captureDraftRef.current.id);
+        captureDraftRef.current = null;
+        setCaptureDraft(null);
+      }
       generateRedesignParts(data, saveCurrentRun(data));
     } else if (eventName === "ai_complete") {
       hasFinalEventRef.current = true;
@@ -481,6 +603,199 @@ export default function HomePage() {
     }
     },
     [generateRedesignParts, handleRunFailure, saveCurrentRun]
+  );
+
+  const updateDraftScreen = useCallback((draft: CaptureDraft) => {
+    const payload = draftToScreenshot(draft);
+    latestScreenshotRef.current = payload;
+    setScreenshotData(payload);
+  }, []);
+
+  /** Salva o rascunho no navegador e reflete o progresso na tela. */
+  const persistChunkDraft = useCallback(
+    async (draft: CaptureDraft): Promise<CaptureDraft> => {
+      const saved = await saveCaptureDraft(draft);
+      const next = saved ?? draft;
+      captureDraftRef.current = next;
+      setCaptureDraft(next);
+      updateDraftScreen(next);
+      return next;
+    },
+    [updateDraftScreen]
+  );
+
+  const fetchCaptureChunk = useCallback(
+    async (
+      draft: CaptureDraft,
+      device: "desktop" | "mobile",
+      signal: AbortSignal,
+      collectDetails = false
+    ): Promise<CaptureChunkResponse> => {
+      const response = await fetch("/api/capture-chunk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: draft.url,
+          device,
+          fromY: device === "desktop" ? draft.desktopHeight : draft.mobileHeight,
+          chunkHeight: CAPTURE_CHUNK_HEIGHT,
+          expectedSignature: device === "desktop" ? draft.signature : draft.mobileSignature,
+          cookies: device === "desktop" ? draft.cookies : draft.mobileCookies,
+          collectDetails: collectDetails || undefined,
+        }),
+        signal,
+      });
+      // Erros da plataforma (ex.: 504 da Vercel) não vêm em JSON
+      const data = (await response.json().catch(() => null)) as CaptureChunkResponse & {
+        code?: string;
+        message?: string;
+      } | null;
+      if (!response.ok || !data?.tiles) {
+        const err = new Error(data?.message || "Não foi possível capturar esta parte da página.");
+        (err as Error & { code?: string }).code = data?.code;
+        throw err;
+      }
+      return data;
+    },
+    []
+  );
+
+  /** Análise estrutural a partir da captura já salva (não captura de novo). */
+  const analyzeDraft = useCallback(
+    async (draft: CaptureDraft, signal: AbortSignal) => {
+      const payload = draftToScreenshot(draft);
+      latestScreenshotRef.current = payload;
+      setScreenshotData(payload);
+      const det = runDeterministicAnalysis({
+        url: draft.url,
+        finalUrl: draft.finalUrl,
+        title: draft.title,
+        screenshotBase64: draft.screenshot,
+        captureTiles: draft.desktopTiles,
+        mobileTiles: draft.mobileTiles,
+        assets: draft.assets,
+        captureInfo: payload.captureInfo,
+        accessibility: draft.accessibility,
+        domTree: draft.domTree ?? [],
+        pageBackground: draft.pageBackground,
+        loadedFonts: draft.loadedFonts ?? [],
+        cleanupStats: { hiddenOverlays: 0, removedNodes: 0, strippedDataAttributes: 0 },
+      } as ScrapeResult);
+      latestDeterministicRef.current = det;
+      setDeterministic(det);
+      setStage("analyzing_ai");
+      setStatusMessage(
+        "Página capturada. Gerando DNA visual, wireframe e auditoria de UX com Gemini..."
+      );
+
+      const response = await fetch("/api/analyze-capture", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: draft.finalUrl,
+          title: draft.title,
+          tiles: await shrinkTilesForRequest(draft.desktopTiles),
+          sections: draft.assets?.sections ?? [],
+          captureInfo: payload.captureInfo,
+          domTree: draft.domTree ?? [],
+          deterministic: det,
+          accessibility: draft.accessibility,
+        }),
+        signal,
+      });
+      const data = await response.json().catch(() => null);
+      signal.throwIfAborted();
+      if (response.ok && data) {
+        handleSseBlock(`event: ai_analysis_complete\ndata: ${JSON.stringify(data)}`);
+      } else {
+        handleRunFailure(
+          data?.message || "A IA não respondeu a tempo. Tente novamente em alguns instantes."
+        );
+      }
+    },
+    [handleRunFailure, handleSseBlock]
+  );
+
+  /** Captura a página inteira em lotes salvando cada um; depois roda a análise sobre o salvo. */
+  const runChunkedCapture = useCallback(
+    async (initialDraft: CaptureDraft, signal: AbortSignal) => {
+      let draft = initialDraft;
+      captureDraftRef.current = draft;
+      setCaptureDraft(draft);
+      updateDraftScreen(draft);
+      const fmt = (n: number) => n.toLocaleString("pt-BR");
+
+      try {
+        let stalls = 0;
+        while (!draft.desktopComplete) {
+          if (signal.aborted) return;
+          setStage("scraping");
+          setStatusMessage(
+            draft.desktopHeight
+              ? `Capturando a página... ${draft.totalHeight ? Math.round((draft.desktopHeight / draft.totalHeight) * 100) : 0}% (${fmt(draft.desktopHeight)}px${draft.totalHeight ? ` de ${fmt(draft.totalHeight)}px` : ""})`
+              : "Abrindo o site e capturando a página inteira..."
+          );
+          const finishPartial = stalls >= 3;
+          const before = draft.desktopHeight;
+          const res = await fetchCaptureChunk(draft, "desktop", signal, finishPartial);
+          draft = await persistChunkDraft(applyChunkToDraft(draft, "desktop", res));
+          if (res.capturedEnd <= before && !res.isComplete) stalls += 1;
+          else stalls = 0;
+          if (finishPartial) break;
+        }
+        if (signal.aborted) return;
+
+        if (!draft.mobileComplete) {
+          try {
+            let mobileStalls = 0;
+            while (!draft.mobileComplete) {
+              if (signal.aborted) return;
+              setStatusMessage("Capturando a visão Mobile (390px)...");
+              const before = draft.mobileHeight;
+              const res = await fetchCaptureChunk(draft, "mobile", signal);
+              draft = await persistChunkDraft(applyChunkToDraft(draft, "mobile", res));
+              if (res.capturedEnd <= before && !res.isComplete) {
+                mobileStalls += 1;
+                if (mobileStalls >= 3) {
+                  draft = await persistChunkDraft({ ...draft, mobileComplete: true });
+                  break;
+                }
+              }
+            }
+          } catch (err) {
+            if (signal.aborted) return;
+            // Sem Mobile, o comparador usa a captura Desktop com um rótulo
+            if ((err as { code?: string }).code !== "PAGE_CHANGED") {
+              console.warn("[Captura] Visão Mobile ignorada:", err);
+            }
+            draft = await persistChunkDraft({ ...draft, mobileComplete: true });
+          }
+        }
+        if (signal.aborted) return;
+
+        draft = await persistChunkDraft({ ...draft, stage: "captured" });
+        if (signal.aborted) return;
+        await analyzeDraft(draft, signal);
+      } catch (err) {
+        if (signal.aborted) {
+          setStage("idle");
+          setStatusMessage(
+            "Captura interrompida. Ela ficou salva — use “Continuar captura” quando quiser."
+          );
+          return;
+        }
+        const code = (err as { code?: string }).code;
+        if (code === "PAGE_CHANGED") {
+          captureDraftRef.current = null;
+          setCaptureDraft(null);
+          void deleteCaptureDraft(draft.id);
+        }
+        handleRunFailure(
+          err instanceof Error ? err.message : "Não foi possível capturar a página."
+        );
+      }
+    },
+    [analyzeDraft, fetchCaptureChunk, handleRunFailure, persistChunkDraft, updateDraftScreen]
   );
 
   /** Pede a análise estrutural da captura em tela, quando ela não coube no pedido da captura. */
@@ -551,10 +866,46 @@ export default function HomePage() {
         setStatusMessage("Abrindo o site para captura...");
       } else {
         setStage("analyzing_ai");
-        setStatusMessage("Reaproveitando captura em cache e consultando Gemini...");
+        setStatusMessage(
+          captureDraftRef.current
+            ? "Retomando a captura salva no navegador..."
+            : "Reaproveitando captura em cache e consultando Gemini..."
+        );
       }
 
       try {
+        if (runMode === "full") {
+          if (reuseScrape && pendingDomTreeRef.current) {
+            await requestCaptureAnalysis(controller.signal);
+            return;
+          }
+          let draft = captureDraftRef.current;
+          if (!draft) {
+            draft = await saveCaptureDraft({
+              url,
+              finalUrl: url,
+              title: "",
+              stage: "capturing",
+              screenshot: "",
+              desktopTiles: [],
+              mobileTiles: [],
+              desktopHeight: 0,
+              mobileHeight: 0,
+              totalHeight: 0,
+              mobileTotalHeight: 0,
+              desktopComplete: false,
+              mobileComplete: false,
+            });
+            if (draft) {
+              captureDraftRef.current = draft;
+              setCaptureDraft(draft);
+            }
+          }
+          if (draft) {
+            await runChunkedCapture(draft, controller.signal);
+            return;
+          }
+        }
         if (pendingDomTreeRef.current) {
           await requestCaptureAnalysis(controller.signal);
           return;
@@ -615,7 +966,7 @@ export default function HomePage() {
         }
       }
     },
-    [handleRunFailure, handleSseBlock, mode, requestCaptureAnalysis, resetRedesignQueue]
+    [handleRunFailure, handleSseBlock, mode, requestCaptureAnalysis, resetRedesignQueue, runChunkedCapture]
   );
 
   const handleUploadImage = useCallback(
@@ -772,6 +1123,21 @@ export default function HomePage() {
   const handleContinueRedesign = useCallback(() => {
     if (aiResult) generateRedesignParts(aiResult);
   }, [aiResult, generateRedesignParts]);
+
+  const handleContinueCapture = useCallback(() => {
+    const draft = captureDraftRef.current;
+    if (!draft) return;
+    activeRunModeRef.current = "full";
+    void handleAnalyze(draft.url, { reuseScrape: true });
+  }, [handleAnalyze]);
+
+  const handleDiscardCapture = useCallback(() => {
+    const draft = captureDraftRef.current;
+    if (!draft) return;
+    captureDraftRef.current = null;
+    setCaptureDraft(null);
+    void deleteCaptureDraft(draft.id);
+  }, []);
 
   const handleDeleteSavedAnalysis = useCallback(
     async (id: string) => {
@@ -942,6 +1308,38 @@ export default function HomePage() {
                   </button>
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {captureDraft && !isLoading && !aiResult && !comparePair && (
+          <div className="mx-auto max-w-3xl flex flex-col gap-3 rounded-2xl border border-amber-500/30 bg-amber-950/25 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-amber-100">
+                {captureDraft.stage === "captured"
+                  ? "Captura completa salva"
+                  : `Captura salva em ${captureDraft.totalHeight ? Math.round((captureDraft.desktopHeight / captureDraft.totalHeight) * 100) : 0}%`}
+              </p>
+              <p className="text-xs text-amber-200/90">
+                Ela ficou salva neste navegador. Continue de onde parou, sem refazer o que já foi
+                capturado.
+              </p>
+            </div>
+            <div className="flex shrink-0 gap-2">
+              <button
+                type="button"
+                onClick={handleContinueCapture}
+                className="min-h-10 md:min-h-0 inline-flex items-center rounded-xl border border-amber-400/40 bg-amber-500/20 px-3.5 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/30 cursor-pointer"
+              >
+                {captureDraft.stage === "captured" ? "Continuar análise" : "Continuar captura"}
+              </button>
+              <button
+                type="button"
+                onClick={handleDiscardCapture}
+                className="min-h-10 md:min-h-0 inline-flex items-center rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 cursor-pointer"
+              >
+                Descartar
+              </button>
             </div>
           </div>
         )}

@@ -1,5 +1,10 @@
 import type { Browser, Page } from "playwright-core";
-import { getTilesHeight, planTiles, type CaptureTile } from "@/lib/capture/tiles";
+import {
+  getTilesHeight,
+  planTiles,
+  planTilesRange,
+  type CaptureTile,
+} from "@/lib/capture/tiles";
 import {
   hideOverlaysBeforeScreenshot,
   sanitizeDomInPage,
@@ -519,6 +524,8 @@ async function captureInTiles(
     viewport: { width: number; height: number };
     /** Até onde fotografar; menor que a página quando a rolagem não chegou ao fim. */
     targetHeight: number;
+    /** Começo do trecho; maior que 0 na captura em lotes (retomada). */
+    fromY?: number;
     pageHeight: number;
     quality: number;
     deadline: number;
@@ -529,7 +536,11 @@ async function captureInTiles(
   if (!isExpanded) await restoreViewport(page, viewport);
 
   const tiles: CaptureTile[] = [];
-  for (const { y, height } of planTiles(options.targetHeight)) {
+  const plan =
+    options.fromY && options.fromY > 0
+      ? planTilesRange(options.fromY, options.targetHeight)
+      : planTiles(options.targetHeight);
+  for (const { y, height } of plan) {
     const remainingMs = options.deadline - Date.now();
     if (tiles.length > 0 && remainingMs < 300) break;
     try {
@@ -554,176 +565,248 @@ async function captureInTiles(
   return tiles;
 }
 
-export async function scrapePage(
-  rawUrl: string,
-  mode: AnalysisMode = "fold",
-  onProgress?: (message: string) => void
-): Promise<ScrapeResult> {
-  const url = normalizeTargetUrl(rawUrl);
+
+/** Árvore leve de elementos visíveis (até `maxHeightScan`), executada no navegador. */
+
+/** A página aberta na retomada não é a mesma da primeira parte (outra versão/teste A/B). */
+export class PageChangedError extends Error {}
+
+export interface CaptureChunkCookie {
+  name: string;
+  value: string;
+  domain: string;
+  path?: string;
+  expires?: number;
+  httpOnly?: boolean;
+  secure?: boolean;
+  sameSite?: "Strict" | "Lax" | "None";
+}
+
+export interface CaptureChunkInput {
+  url: string;
+  device: "desktop" | "mobile";
+  fromY: number;
+  chunkHeight: number;
+  expectedSignature?: string;
+  /** Último lote de uma página que nunca termina (rolagem infinita): coleta os detalhes mesmo parcial. */
+  collectDetails?: boolean;
+  /** Cookies da visita anterior, para a retomada cair na mesma versão da página (testes A/B). */
+  cookies?: CaptureChunkCookie[];
+}
+
+export interface CaptureChunkResult {
+  tiles: CaptureTile[];
+  fromY: number;
+  capturedEnd: number;
+  totalHeight: number;
+  isComplete: boolean;
+  signature: string;
+  cookies: CaptureChunkCookie[];
+  finalUrl: string;
+  title: string;
+  screenshotBase64?: string;
+  assets?: PageAssets;
+  domTree?: DomNodeSummary[];
+  accessibility?: AccessibilityReport;
+  pageBackground?: string;
+  loadedFonts?: string[];
+  warning?: ScrapeWarning;
+  hiddenOverlays: number;
+}
+
+/** Assinatura da versão da página: altura + título + títulos das seções. */
+async function getPageSignature(page: Page, totalHeight: number): Promise<string> {
+  const picked = await page.evaluate(() => {
+    const texts = Array.from(document.querySelectorAll("h1, h2, h3"))
+      .map((el) => (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60))
+      .filter(Boolean);
+    return [...texts.slice(0, 5), ...texts.slice(-5)].join(">");
+  });
+  return `${totalHeight}::${picked}`;
+}
+
+function assertSamePageVersion(current: string, expected: string) {
+  const [currentHeight, currentHead] = current.split("::");
+  const [expectedHeight, expectedHead] = expected.split("::");
+  const tolerance = Math.max(300, (Number(expectedHeight) || 0) * 0.05);
+  if (
+    currentHead !== expectedHead ||
+    Math.abs((Number(currentHeight) || 0) - (Number(expectedHeight) || 0)) > tolerance
+  ) {
+    throw new PageChangedError(
+      `A página mudou desde a primeira parte da captura. Esperado [${expected}], atual [${current}]`
+    );
+  }
+}
+
+/**
+ * Captura UM lote [fromY, fromY + chunkHeight) em uma visita só à página. O navegador repete os
+ * lotes e salva as faixas a cada lote, então uma captura longa pode ser retomada de onde parou.
+ * No lote que fecha o Desktop, coleta também DOM, seções e auditoria WCAG.
+ */
+export async function capturePageChunk(
+  input: CaptureChunkInput
+): Promise<CaptureChunkResult> {
+  const url = normalizeTargetUrl(input.url);
+  const viewport = input.device === "desktop" ? VIEWPORT : MOBILE_VIEWPORT;
   const startedAt = Date.now();
-  const captureDeadline = startedAt + CAPTURE_BUDGET_MS;
-  // Segundos acumulados ao fim de cada etapa, para saber nos logs o que demorou em produção
-  const timings: Record<string, number> = {};
-  const mark = (step: string) => {
-    timings[step] = Number(((Date.now() - startedAt) / 1000).toFixed(1));
-  };
+  const captureDeadline = startedAt + 45_000;
+  const scrollDeadline = startedAt + 20_000;
 
   const browser = await launchBrowser();
-  mark("navegador");
-
   try {
     const context = await browser.newContext({
-      viewport: VIEWPORT,
+      viewport,
       deviceScaleFactor: 1,
       locale: "pt-BR",
       reducedMotion: "reduce",
-      extraHTTPHeaders: {
-        "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8",
-      },
+      extraHTTPHeaders: { "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8" },
       userAgent:
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (Macintosh; Intel MacOS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     });
-
     await context.addInitScript(() => {
-      Object.defineProperty(navigator, "webdriver", {
-        get: () => false,
-      });
+      Object.defineProperty(navigator, "webdriver", { get: () => false });
     });
-
+    if (input.cookies?.length) {
+      await context.addCookies(input.cookies).catch((err) => {
+        console.warn("[CaptureChunk] Cookies da visita anterior ignorados:", err);
+      });
+    }
     const page = await context.newPage();
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
-
-    // Bloqueia mídia pesada e trackers/analytics para acelerar o scraping preservando CSS, fontes e imagens
     await page.route("**/*", (route) => {
       const req = route.request();
-      const resourceType = req.resourceType();
-
-      if (resourceType === "media") {
-        return route.abort();
-      }
-
+      if (req.resourceType() === "media") return route.abort();
       const reqUrl = req.url().toLowerCase();
       if (BLOCKED_TRACKER_PATTERNS.some((pattern) => reqUrl.includes(pattern))) {
         return route.abort();
       }
-
       return route.continue();
     });
 
-    const maxNavAttempts = 2;
-    for (let attempt = 1; attempt <= maxNavAttempts; attempt++) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
       try {
-        await page.goto(url, {
-          waitUntil: "domcontentloaded",
-          timeout: NAVIGATION_TIMEOUT_MS,
-        });
+        await page.goto(url, { waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS });
         break;
       } catch (err) {
         const rawMessage = err instanceof Error ? err.message : String(err);
-        if (attempt < maxNavAttempts && isTransientNavigationError(rawMessage)) {
-          console.warn(
-            `[Scraper] Erro transitório ao acessar ${url} (tentativa ${attempt}/${maxNavAttempts}): ${sanitizePlaywrightError(rawMessage)}. Tentando novamente em ${NAVIGATION_RETRY_DELAY_MS}ms...`
-          );
-          onProgress?.("Instabilidade de rede/DNS detectada, tentando reconectar...");
+        if (attempt < 2 && isTransientNavigationError(rawMessage)) {
           await page.waitForTimeout(NAVIGATION_RETRY_DELAY_MS);
           continue;
         }
         throw new Error(formatNavigationError(err), { cause: err });
       }
     }
-
-    // Aguarda breve estabilização de rede (máximo 1500ms) e fontes sem estourar o timeout
     await Promise.race([
       page.waitForLoadState("networkidle").catch(() => undefined),
       page.waitForTimeout(NETWORK_IDLE_CAP_MS),
     ]);
-
     await page
       .evaluate(async () => {
-        if (document.fonts && document.fonts.ready) {
-          await document.fonts.ready;
-        }
+        if (document.fonts && document.fonts.ready) await document.fonts.ready;
       })
       .catch(() => undefined);
 
-    mark("pagina");
-
-    // 1. Limpa overlays/banners de cookies antes do screenshot
     const hiddenOverlays = await page.evaluate(hideOverlaysBeforeScreenshot);
     await page.waitForTimeout(250);
-    onProgress?.(
-      mode === "full"
-        ? "Página carregada e overlays removidos — capturando a página inteira (1440px)..."
-        : "Página carregada e overlays removidos — capturando tela Desktop (1440×900)..."
-    );
 
-    // 2. Captura 1 screenshot Desktop Above the Fold (1440x900) em JPEG base64
-    const screenshotBuffer = await page.screenshot({
-      type: "jpeg",
-      quality: 80,
-      animations: "disabled",
-      fullPage: false,
-    });
-    const screenshotBase64 = screenshotBuffer.toString("base64");
-
-    // 2b. No modo "full", rola a página para disparar o lazy-loading e a captura em faixas
-    let captureTiles: CaptureTile[] | undefined;
-    let mobileTiles: CaptureTile[] | undefined;
-    let captureHeight = VIEWPORT.height;
-    let captureInfo: CaptureInfo | undefined;
-
-    if (mode === "full") {
-      const desktopDeadline = Math.max(
-        captureDeadline - AFTER_DESKTOP_RESERVE_MS,
-        Date.now() + MIN_DESKTOP_CAPTURE_MS
-      );
-      const scrollDeadline = Date.now() + (desktopDeadline - Date.now()) * 0.45;
-      const reachedHeight = await scrollThroughPage(page, {
-        deadline: scrollDeadline,
-        stepDelayMs: 130,
+    let screenshotBase64: string | undefined;
+    if (input.fromY === 0 && input.device === "desktop") {
+      const buffer = await page.screenshot({
+        type: "jpeg",
+        quality: 80,
+        animations: "disabled",
+        fullPage: false,
       });
-
-      mark("rolagem");
-
-      // Limpa de novo popups e banners que abriram durante a rolagem
-      await page.evaluate(hideOverlaysBeforeScreenshot);
-      await page.waitForTimeout(150);
-
-      const totalHeight = Math.max(VIEWPORT.height, await getPageHeight(page));
-      // O que a rolagem não alcançou pode ter conteúdo ainda não carregado
-      const targetHeight = Math.max(VIEWPORT.height, Math.min(totalHeight, reachedHeight));
-      captureTiles = await captureInTiles(page, {
-        viewport: VIEWPORT,
-        targetHeight,
-        pageHeight: totalHeight,
-        quality: 50,
-        deadline: desktopDeadline,
-      });
-      mark("faixasDesktop");
-      if (captureTiles.length === 0) {
-        throw new Error("Timeout ao capturar a página.");
-      }
-
-      captureHeight = getTilesHeight(captureTiles);
-      const isPartialCapture = totalHeight > captureHeight + 40;
-      captureInfo = {
-        isPartialCapture,
-        capturedPct: getCapturedPct(captureHeight, totalHeight),
-        capturedHeight: captureHeight,
-        totalHeight,
-      };
-      onProgress?.("Página Desktop (1440px) capturada — extraindo DOM e visão Mobile (390px)...");
-    } else {
-      onProgress?.("Captura Desktop (1440×900) concluída — extraindo DOM e fontes...");
+      screenshotBase64 = buffer.toString("base64");
     }
 
-    // 3. Coleta fontes carregadas e árvore leve de elementos visíveis com computedStyle
-    const maxNodesLimit = mode === "full" ? 280 : 200;
-    const maxHeightScanLimit = mode === "full" ? captureHeight : 2600;
+    const reached =
+      (await scrollThroughPage(page, {
+        deadline: scrollDeadline,
+        stepDelayMs: input.device === "desktop" ? 130 : 50,
+      })) ?? Number.POSITIVE_INFINITY;
+    await page.evaluate(hideOverlaysBeforeScreenshot);
+    await page.waitForTimeout(150);
 
-    const { domTree, loadedFonts, title, pageBackground } = await page.evaluate(
-      ({ maxNodes, maxHeightScan }) => {
+    const totalHeight = Math.max(viewport.height, await getPageHeight(page));
+    const signature = await getPageSignature(page, totalHeight);
+    if (input.expectedSignature) assertSamePageVersion(signature, input.expectedSignature);
+
+    const desiredEnd = Math.min(totalHeight, input.fromY + input.chunkHeight);
+    const targetEnd = Math.min(desiredEnd, reached);
+    const tiles =
+      targetEnd > input.fromY
+        ? await captureInTiles(page, {
+            viewport,
+            targetHeight: targetEnd,
+            fromY: input.fromY,
+            pageHeight: totalHeight,
+            quality: input.device === "desktop" ? 50 : 60,
+            deadline: captureDeadline,
+          })
+        : [];
+    const capturedEnd = input.fromY + getTilesHeight(tiles);
+    const isComplete = capturedEnd >= totalHeight - 40;
+
+    let details: Pick<
+      CaptureChunkResult,
+      "assets" | "domTree" | "accessibility" | "pageBackground" | "loadedFonts" | "title"
+    > = { title: await page.title() };
+    if (input.device === "desktop" && (isComplete || input.collectDetails)) {
+      const detailsHeight = isComplete ? totalHeight : capturedEnd;
+      const collected = await collectDomSummary(page, {
+        maxNodes: 280,
+        maxHeightScan: detailsHeight,
+      });
+      const assets = await extractPageAssets(page, detailsHeight);
+      details = {
+        ...collected,
+        assets,
+        accessibility: await collectAccessibility(page, detailsHeight, assets),
+      };
+    }
+
+    const finalUrl = page.url();
+    const cookies = (await context.cookies()).map((cookie) => ({
+      name: cookie.name,
+      value: cookie.value,
+      domain: cookie.domain,
+      path: cookie.path,
+      expires: cookie.expires,
+      httpOnly: cookie.httpOnly,
+      secure: cookie.secure,
+      sameSite: cookie.sameSite,
+    }));
+    console.log(`[CaptureChunk] ${input.device} ${input.fromY}->${capturedEnd}/${totalHeight} em ${((Date.now()-startedAt)/1000).toFixed(1)}s completo=${isComplete}`);
+    return {
+      tiles,
+      fromY: input.fromY,
+      capturedEnd,
+      totalHeight,
+      isComplete,
+      signature,
+      cookies,
+      finalUrl,
+      screenshotBase64,
+      hiddenOverlays,
+      warning:
+        input.device === "desktop" && details.domTree
+          ? detectBotOrLoginWall(url, finalUrl, details.title ?? "", details.domTree.length)
+          : undefined,
+      ...details,
+    };
+  } finally {
+    await browser.close();
+  }
+}
+
+async function collectDomSummary(
+  page: Page,
+  args: { maxNodes: number; maxHeightScan: number }
+) {
+  return page.evaluate(({ maxNodes, maxHeightScan }) => {
       const fontsSet = new Set<string>();
       if (document.fonts) {
         document.fonts.forEach((font) => {
@@ -871,14 +954,13 @@ export async function scrapePage(
             .map((el) => window.getComputedStyle(el).backgroundColor)
             .find((bg) => bg && bg !== "transparent" && bg !== "rgba(0, 0, 0, 0)") ||
           "rgb(255, 255, 255)",
-      };
-    },
-    { maxNodes: maxNodesLimit, maxHeightScan: maxHeightScanLimit }
-    );
+      };}, args);
+}
 
-    // 3a. Extração de ativos reais da página (logo principal, seções reais com topPct/heightPct e até 4 imagens por seção)
-    const assets: PageAssets = await page.evaluate(
-      ({ targetCaptureHeight, maxSections }) => {
+/** Logo, seções reais do DOM e imagens por seção, executado no navegador. */
+async function extractPageAssets(page: Page, targetCaptureHeight: number): Promise<PageAssets> {
+  return page.evaluate(
+    ({ targetCaptureHeight, maxSections }) => {
         const scrollY = window.scrollY || 0;
         const safeCaptureHeight = Math.max(1, targetCaptureHeight);
 
@@ -1146,25 +1228,203 @@ export async function scrapePage(
           logoAlt,
           sections,
           captureHeight: safeCaptureHeight,
-        };
+        };},
+    { targetCaptureHeight, maxSections: MAX_DOM_SECTIONS }
+  );
+}
+
+async function collectAccessibility(
+  page: Page,
+  captureHeight: number,
+  assets: PageAssets
+): Promise<AccessibilityReport | undefined> {
+  try {
+    const rawAccessibility = await page.evaluate(collectAccessibilityData, { captureHeight });
+    return buildAccessibilityReport(rawAccessibility, assets.sections, captureHeight);
+  } catch (err) {
+    console.warn("[Scraper] Auditoria de acessibilidade ignorada:", err);
+    return undefined;
+  }
+}
+
+export async function scrapePage(
+  rawUrl: string,
+  mode: AnalysisMode = "fold",
+  onProgress?: (message: string) => void
+): Promise<ScrapeResult> {
+  const url = normalizeTargetUrl(rawUrl);
+  const startedAt = Date.now();
+  const captureDeadline = startedAt + CAPTURE_BUDGET_MS;
+  // Segundos acumulados ao fim de cada etapa, para saber nos logs o que demorou em produção
+  const timings: Record<string, number> = {};
+  const mark = (step: string) => {
+    timings[step] = Number(((Date.now() - startedAt) / 1000).toFixed(1));
+  };
+
+  const browser = await launchBrowser();
+  mark("navegador");
+
+  try {
+    const context = await browser.newContext({
+      viewport: VIEWPORT,
+      deviceScaleFactor: 1,
+      locale: "pt-BR",
+      reducedMotion: "reduce",
+      extraHTTPHeaders: {
+        "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8",
       },
-      { targetCaptureHeight: captureHeight, maxSections: MAX_DOM_SECTIONS }
+      userAgent:
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    });
+
+    await context.addInitScript(() => {
+      Object.defineProperty(navigator, "webdriver", {
+        get: () => false,
+      });
+    });
+
+    const page = await context.newPage();
+    page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
+    page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
+
+    // Bloqueia mídia pesada e trackers/analytics para acelerar o scraping preservando CSS, fontes e imagens
+    await page.route("**/*", (route) => {
+      const req = route.request();
+      const resourceType = req.resourceType();
+
+      if (resourceType === "media") {
+        return route.abort();
+      }
+
+      const reqUrl = req.url().toLowerCase();
+      if (BLOCKED_TRACKER_PATTERNS.some((pattern) => reqUrl.includes(pattern))) {
+        return route.abort();
+      }
+
+      return route.continue();
+    });
+
+    const maxNavAttempts = 2;
+    for (let attempt = 1; attempt <= maxNavAttempts; attempt++) {
+      try {
+        await page.goto(url, {
+          waitUntil: "domcontentloaded",
+          timeout: NAVIGATION_TIMEOUT_MS,
+        });
+        break;
+      } catch (err) {
+        const rawMessage = err instanceof Error ? err.message : String(err);
+        if (attempt < maxNavAttempts && isTransientNavigationError(rawMessage)) {
+          console.warn(
+            `[Scraper] Erro transitório ao acessar ${url} (tentativa ${attempt}/${maxNavAttempts}): ${sanitizePlaywrightError(rawMessage)}. Tentando novamente em ${NAVIGATION_RETRY_DELAY_MS}ms...`
+          );
+          onProgress?.("Instabilidade de rede/DNS detectada, tentando reconectar...");
+          await page.waitForTimeout(NAVIGATION_RETRY_DELAY_MS);
+          continue;
+        }
+        throw new Error(formatNavigationError(err), { cause: err });
+      }
+    }
+
+    // Aguarda breve estabilização de rede (máximo 1500ms) e fontes sem estourar o timeout
+    await Promise.race([
+      page.waitForLoadState("networkidle").catch(() => undefined),
+      page.waitForTimeout(NETWORK_IDLE_CAP_MS),
+    ]);
+
+    await page
+      .evaluate(async () => {
+        if (document.fonts && document.fonts.ready) {
+          await document.fonts.ready;
+        }
+      })
+      .catch(() => undefined);
+
+    mark("pagina");
+
+    // 1. Limpa overlays/banners de cookies antes do screenshot
+    const hiddenOverlays = await page.evaluate(hideOverlaysBeforeScreenshot);
+    await page.waitForTimeout(250);
+    onProgress?.(
+      mode === "full"
+        ? "Página carregada e overlays removidos — capturando a página inteira (1440px)..."
+        : "Página carregada e overlays removidos — capturando tela Desktop (1440×900)..."
     );
 
-    // 3a-2. Auditoria WCAG determinística no layout Desktop; uma falha aqui não interrompe a análise
-    let accessibility: AccessibilityReport | undefined;
-    try {
-      const rawAccessibility = await page.evaluate(collectAccessibilityData, {
-        captureHeight,
-      });
-      accessibility = buildAccessibilityReport(
-        rawAccessibility,
-        assets.sections,
-        captureHeight
+    // 2. Captura 1 screenshot Desktop Above the Fold (1440x900) em JPEG base64
+    const screenshotBuffer = await page.screenshot({
+      type: "jpeg",
+      quality: 80,
+      animations: "disabled",
+      fullPage: false,
+    });
+    const screenshotBase64 = screenshotBuffer.toString("base64");
+
+    // 2b. No modo "full", rola a página para disparar o lazy-loading e a captura em faixas
+    let captureTiles: CaptureTile[] | undefined;
+    let mobileTiles: CaptureTile[] | undefined;
+    let captureHeight = VIEWPORT.height;
+    let captureInfo: CaptureInfo | undefined;
+
+    if (mode === "full") {
+      const desktopDeadline = Math.max(
+        captureDeadline - AFTER_DESKTOP_RESERVE_MS,
+        Date.now() + MIN_DESKTOP_CAPTURE_MS
       );
-    } catch (err) {
-      console.warn("[Scraper] Auditoria de acessibilidade ignorada:", err);
+      const scrollDeadline = Date.now() + (desktopDeadline - Date.now()) * 0.45;
+      const reachedHeight = await scrollThroughPage(page, {
+        deadline: scrollDeadline,
+        stepDelayMs: 130,
+      });
+
+      mark("rolagem");
+
+      // Limpa de novo popups e banners que abriram durante a rolagem
+      await page.evaluate(hideOverlaysBeforeScreenshot);
+      await page.waitForTimeout(150);
+
+      const totalHeight = Math.max(VIEWPORT.height, await getPageHeight(page));
+      // O que a rolagem não alcançou pode ter conteúdo ainda não carregado
+      const targetHeight = Math.max(VIEWPORT.height, Math.min(totalHeight, reachedHeight));
+      captureTiles = await captureInTiles(page, {
+        viewport: VIEWPORT,
+        targetHeight,
+        pageHeight: totalHeight,
+        quality: 50,
+        deadline: desktopDeadline,
+      });
+      mark("faixasDesktop");
+      if (captureTiles.length === 0) {
+        throw new Error("Timeout ao capturar a página.");
+      }
+
+      captureHeight = getTilesHeight(captureTiles);
+      const isPartialCapture = totalHeight > captureHeight + 40;
+      captureInfo = {
+        isPartialCapture,
+        capturedPct: getCapturedPct(captureHeight, totalHeight),
+        capturedHeight: captureHeight,
+        totalHeight,
+      };
+      onProgress?.("Página Desktop (1440px) capturada — extraindo DOM e visão Mobile (390px)...");
+    } else {
+      onProgress?.("Captura Desktop (1440×900) concluída — extraindo DOM e fontes...");
     }
+
+    // 3. Coleta fontes carregadas e árvore leve de elementos visíveis com computedStyle
+    const maxNodesLimit = mode === "full" ? 280 : 200;
+    const maxHeightScanLimit = mode === "full" ? captureHeight : 2600;
+
+    const { domTree, loadedFonts, title, pageBackground } = await collectDomSummary(page, {
+      maxNodes: maxNodesLimit,
+      maxHeightScan: maxHeightScanLimit,
+    });
+
+    // 3a. Extração de ativos reais da página (logo principal, seções reais com topPct/heightPct e até 4 imagens por seção)
+    const assets: PageAssets = await extractPageAssets(page, captureHeight);
+
+    // 3a-2. Auditoria WCAG determinística no layout Desktop; uma falha aqui não interrompe a análise
+    const accessibility = await collectAccessibility(page, captureHeight, assets);
 
     mark("dom");
 

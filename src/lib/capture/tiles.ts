@@ -28,6 +28,20 @@ export function planTiles(pageHeight: number): Array<{ y: number; height: number
   return tiles;
 }
 
+/** Faixas de um trecho [fromY, toY) da página, para capturar em lotes retomáveis. */
+export function planTilesRange(fromY: number, toY: number): Array<{ y: number; height: number }> {
+  const tileHeight = 1_400;
+  const tiles: Array<{ y: number; height: number }> = [];
+  let y = fromY;
+  while (y < toY) {
+    const rest = toY - y;
+    const height = rest - tileHeight < MIN_LAST_TILE_HEIGHT ? rest : tileHeight;
+    tiles.push({ y, height });
+    y += height;
+  }
+  return tiles;
+}
+
 export function getTilesHeight(tiles: CaptureTile[]): number {
   return tiles.reduce((total, tile) => total + tile.height, 0);
 }

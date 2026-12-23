@@ -3,7 +3,9 @@ import type { CaptureTile } from "@/lib/capture/tiles";
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
 import type {
   AccessibilityReport,
+  CaptureChunkCookie,
   CaptureInfo,
+  DomNodeSummary,
   PageAssets,
 } from "@/lib/scraper/browser";
 
@@ -44,6 +46,39 @@ export type SaveAnalysisInput = Omit<SavedAnalysis, "id" | "createdAt"> & {
   createdAt?: string;
 };
 
+/**
+ * Captura do modo Completa salva antes da IA, lote a lote. Se a aba fechar no meio da captura ou
+ * da análise, o rascunho continua no navegador e pode ser retomado de onde parou.
+ */
+export interface CaptureDraft {
+  id: string;
+  url: string;
+  finalUrl: string;
+  title: string;
+  stage: "capturing" | "captured";
+  screenshot: string;
+  desktopTiles: CaptureTile[];
+  mobileTiles: CaptureTile[];
+  desktopHeight: number;
+  mobileHeight: number;
+  totalHeight: number;
+  mobileTotalHeight: number;
+  desktopComplete: boolean;
+  mobileComplete: boolean;
+  signature?: string;
+  mobileSignature?: string;
+  cookies?: CaptureChunkCookie[];
+  mobileCookies?: CaptureChunkCookie[];
+  assets?: PageAssets;
+  domTree?: DomNodeSummary[];
+  accessibility?: AccessibilityReport;
+  pageBackground?: string;
+  loadedFonts?: string[];
+  warning?: { code: string; message: string };
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface SavedBlueprint {
   pairKey: string;
   analysisAId: string;
@@ -54,9 +89,10 @@ export interface SavedBlueprint {
 }
 
 const DB_NAME = "raiox_web_db";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_NAME = "analyses";
 const BLUEPRINTS_STORE_NAME = "blueprints";
+const CAPTURE_DRAFTS_STORE_NAME = "capture_drafts";
 const MAX_STORED_ANALYSES = 30;
 
 function isIndexedDbAvailable(): boolean {
@@ -87,6 +123,9 @@ function openDatabase(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(BLUEPRINTS_STORE_NAME)) {
         db.createObjectStore(BLUEPRINTS_STORE_NAME, { keyPath: "pairKey" });
+      }
+      if (!db.objectStoreNames.contains(CAPTURE_DRAFTS_STORE_NAME)) {
+        db.createObjectStore(CAPTURE_DRAFTS_STORE_NAME, { keyPath: "id" });
       }
     };
 
@@ -224,12 +263,57 @@ export async function deleteAnalysis(id: string): Promise<void> {
   }
 }
 
+export async function saveCaptureDraft(
+  draft: Omit<CaptureDraft, "id" | "createdAt" | "updatedAt"> & {
+    id?: string;
+    createdAt?: string;
+  }
+): Promise<CaptureDraft | null> {
+  if (!isIndexedDbAvailable()) return null;
+  const entry: CaptureDraft = {
+    ...draft,
+    id: draft.id || generateId(),
+    createdAt: draft.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    await runTransaction("readwrite", (store) => store.put(entry), CAPTURE_DRAFTS_STORE_NAME);
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
+export async function getLatestCaptureDraft(): Promise<CaptureDraft | null> {
+  if (!isIndexedDbAvailable()) return null;
+  try {
+    const drafts = await runTransaction<CaptureDraft[]>(
+      "readonly",
+      (store) => store.getAll(),
+      CAPTURE_DRAFTS_STORE_NAME
+    );
+    return drafts.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteCaptureDraft(id: string): Promise<void> {
+  if (!isIndexedDbAvailable()) return;
+  try {
+    await runTransaction("readwrite", (store) => store.delete(id), CAPTURE_DRAFTS_STORE_NAME);
+  } catch {
+    // Ignora falhas silenciosamente
+  }
+}
+
 export async function clearHistory(): Promise<void> {
   if (!isIndexedDbAvailable()) return;
 
   try {
     await runTransaction("readwrite", (store) => store.clear(), STORE_NAME);
     await runTransaction("readwrite", (store) => store.clear(), BLUEPRINTS_STORE_NAME);
+    await runTransaction("readwrite", (store) => store.clear(), CAPTURE_DRAFTS_STORE_NAME);
   } catch {
     // Ignora falhas silenciosamente
   }

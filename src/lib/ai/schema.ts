@@ -328,6 +328,32 @@ export const AnalyzeCaptureRequestSchema = z.object({
 
 export type AnalysisResult = z.infer<typeof AnalysisResultSchema>;
 export type RedesignPart = z.infer<typeof RedesignPartSchema>;
+/** Um lote da captura em etapas (modo Completa retomável). */
+export const CaptureChunkRequestSchema = z.object({
+  url: z.string().min(1).max(4_096),
+  device: z.enum(["desktop", "mobile"]),
+  fromY: z.number().int().min(0).max(1_000_000),
+  chunkHeight: z.number().int().min(1_000).max(12_000).default(6_000),
+  expectedSignature: z.string().max(2_000).optional(),
+  collectDetails: z.boolean().optional(),
+  cookies: z
+    .array(
+      z.object({
+        name: z.string().max(200),
+        value: z.string().max(4_000),
+        domain: z.string().max(300),
+        path: z.string().max(300).optional(),
+        expires: z.number().optional(),
+        httpOnly: z.boolean().optional(),
+        secure: z.boolean().optional(),
+        sameSite: z.enum(["Strict", "Lax", "None"]).optional(),
+      })
+    )
+    .max(100)
+    .optional(),
+});
+
+export type CaptureChunkRequest = z.infer<typeof CaptureChunkRequestSchema>;
 export type AnalyzeCaptureRequest = z.infer<typeof AnalyzeCaptureRequestSchema>;
 export type RedesignPartRequest = z.infer<typeof RedesignPartRequestSchema>;
 export type StructuralAnalysisResult = Omit<

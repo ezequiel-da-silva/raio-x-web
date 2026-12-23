@@ -13,7 +13,7 @@ Auditoria de UX, UI, acessibilidade e proposta de redesign com IA a partir de qu
 ## Modos de análise
 
 - **Rápida (Topo da página):** captura a primeira tela (`1440×900`) e gera auditoria, DNA Visual, Wireframe e Redesign em uma única chamada.
-- **Completa (Página inteira):** captura a página do topo ao rodapé no Desktop (`1440px`) e no Mobile (`390px`), sem limite fixo de altura e com até ~45s de captura; quando ela demora, a IA roda em um segundo pedido automático (se o tempo acabar, a tela mostra **"Captura parcial"** com a porcentagem real), libera imediatamente DNA Visual, Wireframe e Auditoria UX, e gera o Redesign em partes de até 2 seções por vez — com salvamento incremental, pausa automática no limite por minuto do Gemini e botão **"Continuar a partir daqui"**.
+- **Completa (Página inteira):** captura a página do topo ao rodapé no Desktop (`1440px`) e no Mobile (`390px`), sem limite fixo de altura, capturada em lotes de ~6.000px salvos no navegador a cada lote — se fechar a aba no meio, dá para **continuar a captura** de onde parou (páginas em que um lote não termina mostram **"Captura parcial"**), libera imediatamente DNA Visual, Wireframe e Auditoria UX, e gera o Redesign em partes de até 2 seções por vez — com salvamento incremental, pausa automática no limite por minuto do Gemini e botão **"Continuar a partir daqui"**.
 - **Enviar print:** analisa uma imagem enviada manualmente (PNG, JPEG ou WebP até 5 MB), útil para páginas atrás de login ou bloqueio anti-bot.
 
 ## Como rodar localmente
