@@ -1,11 +1,6 @@
 import type { Browser, Page } from "playwright-core";
 import { CAPTURE_RESPONSE_MAX_BASE64 } from "@/lib/capture/limits";
-import {
-  getTilesHeight,
-  planTiles,
-  planTilesRange,
-  type CaptureTile,
-} from "@/lib/capture/tiles";
+import { getTilesHeight, type CaptureTile } from "@/lib/capture/tiles";
 import {
   hideOverlaysBeforeScreenshot,
   sanitizeDomInPage,
@@ -136,8 +131,6 @@ const MOBILE_VIEWPORT = { width: 390, height: 844 };
 const CAPTURE_BUDGET_MS = 45_000;
 // Parte do teto reservada para ler o DOM e capturar o Mobile
 const AFTER_DESKTOP_RESERVE_MS = 12_000;
-// Acima de ~16.384px o Chromium não desenha a janela inteira
-const MAX_VIEWPORT_HEIGHT = 16_000;
 // Um site lento para abrir ainda tem este tempo para rolar e capturar
 const MIN_DESKTOP_CAPTURE_MS = 5_000;
 const MAX_DOM_SECTIONS = 24;
@@ -461,66 +454,36 @@ async function scrollThroughPage(
 }
 
 /**
- * Abre a janela na altura da página. Sem isso, o Chromium refaz o layout inteiro a cada faixa, o
- * que na CPU da Vercel leva mais de 1s por foto. Fixa antes a altura das seções que dependem da
- * janela (100vh). Devolve false, com tudo desfeito, se o layout ainda assim mudar.
+ * Oculta elementos `fixed` e `sticky` após o topo para que barras de navegação não se repitam
+ * em cada faixa rolada. Restaurado ao final da captura.
  */
-async function expandViewport(page: Page, width: number, pageHeight: number): Promise<boolean> {
+async function hideFixedElements(page: Page) {
   await page.evaluate(() => {
-    const heights = new Map<HTMLElement, number>();
     for (const el of document.body.querySelectorAll<HTMLElement>("*")) {
-      const { height } = el.getBoundingClientRect();
-      if (height >= 300 && el.style) heights.set(el, height);
-    }
-    (window as unknown as { __rxHeights?: Map<HTMLElement, number> }).__rxHeights = heights;
-  });
-  await page.setViewportSize({ width, height: Math.min(pageHeight, MAX_VIEWPORT_HEIGHT) });
-  await page.waitForTimeout(100);
-
-  await page.evaluate(() => {
-    const heights = (window as unknown as { __rxHeights?: Map<HTMLElement, number> }).__rxHeights;
-    if (!heights) return;
-    const hasChanged = (el: Element) => {
-      const before = heights.get(el as HTMLElement);
-      return before !== undefined && Math.abs(el.getBoundingClientRect().height - before) > 1;
-    };
-    for (let round = 0; round < 3; round++) {
-      // Só os elementos mais internos: os de fora voltam ao tamanho junto com eles
-      const changed = Array.from(heights.keys()).filter(
-        (el) => hasChanged(el) && !Array.from(el.children).some(hasChanged)
-      );
-      if (changed.length === 0) break;
-      for (const el of changed) {
-        if (!el.hasAttribute("data-rx-style")) {
-          el.setAttribute("data-rx-style", el.getAttribute("style") ?? "");
-        }
-        el.style.setProperty("box-sizing", "border-box", "important");
-        for (const property of ["height", "min-height", "max-height"]) {
-          el.style.setProperty(property, `${heights.get(el)}px`, "important");
-        }
-      }
+      const style = window.getComputedStyle(el);
+      if (style.position !== "fixed" && style.position !== "sticky") continue;
+      if (style.visibility === "hidden" || style.display === "none") continue;
+      el.setAttribute("data-rx-fixed", el.style.getPropertyValue("visibility"));
+      el.style.setProperty("visibility", "hidden", "important");
     }
   });
-
-  return Math.abs((await getPageHeight(page)) - pageHeight) <= 2;
 }
 
-async function restoreViewport(page: Page, viewport: { width: number; height: number }) {
+async function restoreFixedElements(page: Page) {
   await page.evaluate(() => {
-    for (const el of document.querySelectorAll("[data-rx-style]")) {
-      const style = el.getAttribute("data-rx-style");
-      if (style) el.setAttribute("style", style);
-      else el.removeAttribute("style");
-      el.removeAttribute("data-rx-style");
+    for (const el of document.querySelectorAll<HTMLElement>("[data-rx-fixed]")) {
+      const prev = el.getAttribute("data-rx-fixed");
+      if (prev) el.style.setProperty("visibility", prev);
+      else el.style.removeProperty("visibility");
+      el.removeAttribute("data-rx-fixed");
     }
   });
-  await page.setViewportSize(viewport);
-  await page.waitForTimeout(100);
 }
 
 /**
- * Fotografa a página em faixas, sem depender de uma imagem única (o Chromium falha acima de
- * ~16.384px). Para no prazo e devolve o que já foi capturado.
+ * Fotografa a página em faixas mantendo o viewport fixo (sem redimensionar para a altura total,
+ * o que estoura a memória do Chromium serverless em páginas largas). Para no prazo ou no limite
+ * de tamanho e devolve o que já foi capturado.
  */
 async function captureInTiles(
   page: Page,
@@ -538,40 +501,60 @@ async function captureInTiles(
   }
 ): Promise<CaptureTile[]> {
   const { viewport } = options;
-  const isExpanded = await expandViewport(page, viewport.width, options.pageHeight);
-  if (!isExpanded) await restoreViewport(page, viewport);
-
   const tiles: CaptureTile[] = [];
   let totalBase64 = 0;
-  const plan =
-    options.fromY && options.fromY > 0
-      ? planTilesRange(options.fromY, options.targetHeight)
-      : planTiles(options.targetHeight);
-  for (const { y, height } of plan) {
-    const remainingMs = options.deadline - Date.now();
-    if (tiles.length > 0 && remainingMs < 300) break;
-    try {
-      const buffer = await page.screenshot({
-        type: "jpeg",
-        quality: options.quality,
-        scale: "css",
-        // Leva as animações ao estado final; sem isso, blocos com efeito de entrada somem
-        animations: "disabled",
-        fullPage: true,
-        clip: { x: 0, y, width: viewport.width, height },
-        timeout: Math.max(tiles.length > 0 ? 300 : 3_000, remainingMs),
-      });
-      const data = buffer.toString("base64");
-      totalBase64 += data.length;
-      if (tiles.length > 0 && options.maxBase64 && totalBase64 > options.maxBase64) break;
-      tiles.push({ data, height });
-    } catch (err) {
-      const reason = sanitizePlaywrightError(err instanceof Error ? err.message : String(err));
-      console.warn(`[Scraper] Captura interrompida em ${y}px: ${reason}`);
-      break;
+  let y = options.fromY ?? 0;
+  let fixedHidden = false;
+
+  try {
+    while (y < options.targetHeight) {
+      const remainingMs = options.deadline - Date.now();
+      if (tiles.length > 0 && remainingMs < 300) break;
+
+      if (y > 0 && !fixedHidden) {
+        await hideFixedElements(page);
+        fixedHidden = true;
+      }
+
+      const actualScrollY = await page.evaluate((top) => {
+        window.scrollTo({ top, behavior: "instant" });
+        return Math.round(window.scrollY);
+      }, y);
+
+      const clipY = Math.max(0, y - actualScrollY);
+      const clipHeight = Math.min(viewport.height - clipY, options.targetHeight - y);
+      if (clipHeight <= 0) break;
+
+      try {
+        const buffer = await page.screenshot({
+          type: "jpeg",
+          quality: options.quality,
+          scale: "css",
+          // Leva as animações ao estado final; sem isso, blocos com efeito de entrada somem
+          animations: "disabled",
+          fullPage: false,
+          clip: { x: 0, y: clipY, width: viewport.width, height: clipHeight },
+          timeout: Math.max(tiles.length > 0 ? 300 : 3_000, remainingMs),
+        });
+        const data = buffer.toString("base64");
+        totalBase64 += data.length;
+        if (tiles.length > 0 && options.maxBase64 && totalBase64 > options.maxBase64) break;
+        tiles.push({ data, height: clipHeight });
+        y += clipHeight;
+      } catch (err) {
+        const reason = sanitizePlaywrightError(err instanceof Error ? err.message : String(err));
+        console.warn(`[Scraper] Captura interrompida em ${y}px: ${reason}`);
+        break;
+      }
     }
+  } finally {
+    if (fixedHidden) {
+      await restoreFixedElements(page).catch(() => undefined);
+    }
+    await page
+      .evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }))
+      .catch(() => undefined);
   }
-  if (isExpanded) await restoreViewport(page, viewport);
   return tiles;
 }
 
