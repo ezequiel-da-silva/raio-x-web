@@ -726,7 +726,7 @@ export default function HomePage() {
               <span className="text-base font-bold tracking-tight text-white">
                 Raio-X Web
               </span>
-              <span className="ml-2 hidden sm:inline-block rounded-full border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-zinc-400">
+              <span className="ml-2 hidden sm:inline-block rounded-full border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-xs font-medium text-zinc-400">
                 1 URL → Ativos &amp; Insights
               </span>
             </div>
@@ -740,7 +740,7 @@ export default function HomePage() {
               ref={historyButtonRef}
               type="button"
               onClick={() => setIsHistoryOpen(true)}
-              className="inline-flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 transition hover:border-zinc-700 hover:bg-zinc-800 hover:text-white cursor-pointer"
+              className="min-h-10 md:min-h-0 inline-flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 transition hover:border-zinc-700 hover:bg-zinc-800 hover:text-white cursor-pointer"
             >
               <History className="h-4 w-4 text-indigo-400" />
               Histórico ({history.length})
@@ -792,7 +792,7 @@ export default function HomePage() {
                   <button
                     type="button"
                     onClick={() => handleAnalyze(screenshotData.finalUrl, { reuseScrape: true })}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/25 cursor-pointer"
+                    className="min-h-10 md:min-h-0 inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/25 cursor-pointer"
                   >
                     Tentar gerar apenas o Redesign
                   </button>
@@ -821,7 +821,7 @@ export default function HomePage() {
                   <button
                     type="button"
                     onClick={() => handleAnalyze(screenshotData.finalUrl, { reuseScrape: true })}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/40 bg-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-100 transition hover:bg-rose-500/30 cursor-pointer"
+                    className="min-h-10 md:min-h-0 inline-flex items-center gap-1.5 rounded-lg border border-rose-400/40 bg-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-100 transition hover:bg-rose-500/30 cursor-pointer"
                   >
                     Tentar novamente
                   </button>
@@ -876,7 +876,7 @@ export default function HomePage() {
                           {aiResult.metadata.design_tone}
                         </span>
                         {modelUsed && (
-                          <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] font-medium text-emerald-300">
+                          <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 font-mono text-xs font-medium text-emerald-300">
                             {modelUsed}
                           </span>
                         )}
@@ -900,7 +900,7 @@ export default function HomePage() {
                             link.remove();
                             URL.revokeObjectURL(url);
                           }}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-950 px-3 py-1 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 hover:text-white cursor-pointer"
+                          className="min-h-10 md:min-h-0 inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-950 px-3 py-1 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 hover:text-white cursor-pointer"
                         >
                           <Download className="h-3 w-3" />
                           Exportar .md
@@ -920,7 +920,7 @@ export default function HomePage() {
                 {isLoading && !aiResult && (
                   <div className="border-t border-zinc-800 bg-zinc-950/70 p-4 space-y-3">
                     {screenshotData.fullPageScreenshot && (
-                      <p className="text-center text-[11px] font-mono text-zinc-400">
+                      <p className="text-center text-xs font-mono text-zinc-400">
                         Visualizando Página Completa (até 1440×6000) · role dentro da moldura para inspecionar
                       </p>
                     )}
@@ -979,7 +979,7 @@ export default function HomePage() {
                     type="button"
                     disabled={isLoading}
                     onClick={() => bannerFileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
+                    className="min-h-10 md:min-h-0 inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
                   >
                     <ImagePlus className="h-3.5 w-3.5" />
                     Enviar print real da página

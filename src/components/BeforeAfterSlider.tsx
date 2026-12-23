@@ -98,7 +98,7 @@ function ThumbZoneOverlay() {
           className={`relative w-full ${zone.band}`}
         >
           <span
-            className={`absolute right-2 top-2 rounded-md bg-zinc-950/80 px-1.5 py-0.5 text-[10px] font-medium ${zone.text}`}
+            className={`absolute right-2 top-2 rounded-md bg-zinc-950/80 px-1.5 py-0.5 text-xs font-medium ${zone.text}`}
           >
             {zone.label}
           </span>
@@ -401,7 +401,7 @@ export function BeforeAfterSlider({
         <div className="flex w-full items-center justify-between gap-2 md:contents">
           <span
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-950 font-medium text-zinc-100 md:order-1 ${
-              deviceView === "mobile" ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-0.5 text-xs"
+              deviceView === "mobile" ? "px-2 py-0.5 text-xs" : "px-2.5 py-0.5 text-xs"
             }`}
           >
             <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
@@ -410,7 +410,7 @@ export function BeforeAfterSlider({
 
           <span
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border border-indigo-500/35 bg-indigo-950/70 font-medium text-indigo-200 md:order-3 ${
-              deviceView === "mobile" ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-0.5 text-xs"
+              deviceView === "mobile" ? "px-2 py-0.5 text-xs" : "px-2.5 py-0.5 text-xs"
             }`}
           >
             <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" />
@@ -422,12 +422,12 @@ export function BeforeAfterSlider({
           <div
             role="group"
             aria-label="Alternar visualização Desktop ou Mobile"
-            className="inline-flex shrink-0 rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]"
+            className="inline-flex shrink-0 rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-xs"
           >
             <button
               type="button"
               onClick={() => setDeviceView("desktop")}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
+              className={`min-h-10 md:min-h-0 inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
                 deviceView === "desktop"
                   ? "bg-indigo-500 text-white"
                   : "text-zinc-400 hover:text-zinc-200"
@@ -439,7 +439,7 @@ export function BeforeAfterSlider({
             <button
               type="button"
               onClick={() => setDeviceView("mobile")}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
+              className={`min-h-10 md:min-h-0 inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
                 deviceView === "mobile"
                   ? "bg-indigo-500 text-white"
                   : "text-zinc-400 hover:text-zinc-200"
@@ -454,12 +454,12 @@ export function BeforeAfterSlider({
             <div
               role="group"
               aria-label="Alternar modo Cortina ou Lado a Lado"
-              className="inline-flex shrink-0 rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]"
+              className="inline-flex shrink-0 rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-xs"
             >
               <button
                 type="button"
                 onClick={() => setCompareLayout("curtain")}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition cursor-pointer ${
+                className={`min-h-10 md:min-h-0 inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition cursor-pointer ${
                   compareLayout === "curtain"
                     ? "bg-zinc-800 text-zinc-100"
                     : "text-zinc-400 hover:text-zinc-200"
@@ -471,7 +471,7 @@ export function BeforeAfterSlider({
               <button
                 type="button"
                 onClick={() => setCompareLayout("side-by-side")}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition cursor-pointer ${
+                className={`min-h-10 md:min-h-0 inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition cursor-pointer ${
                   compareLayout === "side-by-side"
                     ? "bg-zinc-800 text-zinc-100"
                     : "text-zinc-400 hover:text-zinc-200"
@@ -489,7 +489,7 @@ export function BeforeAfterSlider({
               aria-pressed={showThumbZone}
               onClick={() => setShowThumbZone((v) => !v)}
               title="Zonas de alcance do polegar com uma mão"
-              className={`inline-flex shrink-0 items-center gap-1 rounded-lg border bg-zinc-950 px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+              className={`min-h-10 md:min-h-0 inline-flex shrink-0 items-center gap-1 rounded-lg border bg-zinc-950 px-2 py-1 text-xs font-medium transition cursor-pointer ${
                 showThumbZone
                   ? "border-indigo-500 text-indigo-200"
                   : "border-zinc-800 text-zinc-400 hover:text-zinc-200"
@@ -504,9 +504,7 @@ export function BeforeAfterSlider({
 
           {!isSideBySide && (
             <span
-              className={`shrink-0 font-mono text-zinc-400 ${
-                deviceView === "mobile" ? "text-[10px]" : "text-[11px]"
-              }`}
+              className="shrink-0 font-mono text-xs text-zinc-400"
             >
               Original {Math.round(position)}% · Redesign {Math.round(100 - position)}%
             </span>
@@ -515,7 +513,7 @@ export function BeforeAfterSlider({
       </div>
 
       {captureInfo?.isPartialCapture && (
-        <div className="flex items-center justify-center gap-1.5 rounded-lg border border-amber-500/25 bg-amber-950/20 px-3 py-1.5 text-[11px] text-amber-200/90">
+        <div className="flex items-center justify-center gap-1.5 rounded-lg border border-amber-500/25 bg-amber-950/20 px-3 py-1.5 text-xs text-amber-200/90">
           <Info className="h-3.5 w-3.5 shrink-0 text-amber-400" />
           <span>
             Captura parcial (~{captureInfo.capturedPct}% da página ·{" "}
@@ -526,7 +524,7 @@ export function BeforeAfterSlider({
       )}
 
       {deviceView === "desktop" && isScrollMode && (
-        <p className="text-center font-mono text-[11px] text-zinc-400">
+        <p className="text-center font-mono text-xs text-zinc-400">
           {isSideBySide
             ? "Modo Lado a Lado · role Original e Redesign independentemente para inspecionar cada seção"
             : "Role dentro da moldura para comparar Página Completa (Original vs. Redesign) · arraste o divisor central"}
@@ -539,7 +537,7 @@ export function BeforeAfterSlider({
           <div className="rounded-2xl border border-zinc-800 bg-zinc-950/70 py-6 px-4">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 justify-items-center">
               <div className="w-full max-w-[390px] overflow-hidden rounded-[2.25rem] border-[6px] border-zinc-800 bg-zinc-950 shadow-2xl shadow-black/60 ring-1 ring-zinc-700/60">
-                <div className="flex items-center justify-between bg-zinc-900 px-5 py-2 text-[10px] font-mono text-zinc-400 border-b border-zinc-800">
+                <div className="flex items-center justify-between bg-zinc-900 px-5 py-2 text-xs font-mono text-zinc-400 border-b border-zinc-800">
                   <span>{leftBadgeLabel}</span>
                   <span>390px</span>
                 </div>
@@ -565,7 +563,7 @@ export function BeforeAfterSlider({
               </div>
 
               <div className="w-full max-w-[390px] overflow-hidden rounded-[2.25rem] border-[6px] border-indigo-500/40 bg-zinc-950 shadow-2xl shadow-black/60 ring-1 ring-indigo-500/30">
-                <div className="flex items-center justify-between bg-indigo-950/50 px-5 py-2 text-[10px] font-mono text-indigo-200 border-b border-indigo-500/20">
+                <div className="flex items-center justify-between bg-indigo-950/50 px-5 py-2 text-xs font-mono text-indigo-200 border-b border-indigo-500/20">
                   <span>{rightBadgeLabel}</span>
                   <span>390px</span>
                 </div>
@@ -588,7 +586,7 @@ export function BeforeAfterSlider({
                 </div>
               </div>
             </div>
-            <p className="mt-4 text-center font-mono text-[11px] text-zinc-400">
+            <p className="mt-4 text-center font-mono text-xs text-zinc-400">
               Modo Lado a Lado Mobile (390px) · role Original e Redesign independentemente
             </p>
           </div>
@@ -597,7 +595,7 @@ export function BeforeAfterSlider({
           <div className="flex flex-col items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-950/70 py-6 px-4">
             <div className="w-full max-w-[390px] overflow-hidden rounded-[2.25rem] border-[6px] border-zinc-800 bg-zinc-950 shadow-2xl shadow-black/60 ring-1 ring-zinc-700/60">
               {/* Barra superior estilo smartphone */}
-              <div className="flex items-center justify-between bg-zinc-900 px-5 py-2 text-[10px] font-mono text-zinc-400 border-b border-zinc-800">
+              <div className="flex items-center justify-between bg-zinc-900 px-5 py-2 text-xs font-mono text-zinc-400 border-b border-zinc-800">
                 <span>9:41</span>
                 <span className="h-3.5 w-16 rounded-full bg-zinc-950 border border-zinc-800" />
                 <span>390px</span>
@@ -657,7 +655,7 @@ export function BeforeAfterSlider({
                 {renderSliderOverlay(true)}
               </div>
             </div>
-            <p className="mt-3 text-center font-mono text-[11px] text-zinc-400">
+            <p className="mt-3 text-center font-mono text-xs text-zinc-400">
               {hasRealMobileScreenshot
                 ? "Comparando captura Mobile real (390px) vs. Redesign Mobile · scroll proporcional sincronizado"
                 : "Sem captura mobile nativa nesta análise · exibindo Original (Desktop) vs. Redesign (Mobile)"}
@@ -668,9 +666,9 @@ export function BeforeAfterSlider({
         /* Modo Lado a Lado Desktop (scroll independente para Original e Redesign) */
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 shadow-xl shadow-black/40">
-            <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900/80 px-3.5 py-2 text-[11px] font-medium text-zinc-300">
+            <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900/80 px-3.5 py-2 text-xs font-medium text-zinc-300">
               <span>Original (Captura Real)</span>
-              <span className="font-mono text-[10px] text-zinc-400">1440px</span>
+              <span className="font-mono text-xs text-zinc-400">1440px</span>
             </div>
             <div
               style={{ filter: visionFilter }}
@@ -687,9 +685,9 @@ export function BeforeAfterSlider({
           </div>
 
           <div className="overflow-hidden rounded-2xl border border-indigo-500/30 bg-zinc-950 shadow-xl shadow-black/40">
-            <div className="flex items-center justify-between border-b border-zinc-800 bg-indigo-950/40 px-3.5 py-2 text-[11px] font-medium text-indigo-200">
+            <div className="flex items-center justify-between border-b border-zinc-800 bg-indigo-950/40 px-3.5 py-2 text-xs font-medium text-indigo-200">
               <span>Redesign IA (HTML/Tailwind)</span>
-              <span className="font-mono text-[10px] text-indigo-300/70">1440px</span>
+              <span className="font-mono text-xs text-indigo-300/70">1440px</span>
             </div>
             <div
               ref={sideBySideRef}

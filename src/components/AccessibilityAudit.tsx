@@ -76,16 +76,16 @@ export function AccessibilityAudit({
         {report && (
           <div className="flex flex-wrap items-center gap-2">
             {report.critical_count > 0 ? (
-              <span className="rounded-full border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-300">
+              <span className="rounded-full border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 text-xs font-medium text-rose-300">
                 {plural(report.critical_count, "crítico", "críticos")}
               </span>
             ) : (
-              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-300">
                 Nenhum problema crítico encontrado
               </span>
             )}
             {report.warning_count > 0 && (
-              <span className="rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-300">
+              <span className="rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-300">
                 {plural(report.warning_count, "aviso", "avisos")}
               </span>
             )}
@@ -110,7 +110,7 @@ export function AccessibilityAudit({
             <div
               role="group"
               aria-label="Filtrar problemas por severidade"
-              className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]"
+              className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-xs"
             >
               {filters.map(({ value, label, count }) => (
                 <button
@@ -118,7 +118,7 @@ export function AccessibilityAudit({
                   type="button"
                   aria-pressed={filter === value}
                   onClick={() => setFilter(value)}
-                  className={`rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
+                  className={`min-h-10 md:min-h-0 rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
                     filter === value
                       ? "bg-indigo-500 text-white"
                       : "text-zinc-400 hover:text-zinc-200"
@@ -146,7 +146,7 @@ export function AccessibilityAudit({
                     key={issue.id}
                     className="space-y-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5"
                   >
-                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
                       <span
                         className={`rounded-md border px-1.5 py-0.5 font-medium ${
                           isCritical
@@ -166,7 +166,7 @@ export function AccessibilityAudit({
                         <button
                           type="button"
                           onClick={() => onFocusWireframeSection(blockIndex)}
-                          className="ml-auto inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 font-medium text-indigo-300 transition hover:bg-indigo-500/20 hover:text-indigo-200 cursor-pointer"
+                          className="min-h-10 md:min-h-0 ml-auto inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 font-medium text-indigo-300 transition hover:bg-indigo-500/20 hover:text-indigo-200 cursor-pointer"
                         >
                           <LocateFixed className="h-3 w-3" />
                           Ver na página
@@ -174,7 +174,7 @@ export function AccessibilityAudit({
                       )}
                     </div>
 
-                    <p className="break-words font-mono text-[11px] text-zinc-400">
+                    <p className="break-words font-mono text-xs text-zinc-400">
                       {issue.element}
                     </p>
                     <p className="text-sm leading-relaxed text-zinc-200">{issue.message}</p>
@@ -187,7 +187,7 @@ export function AccessibilityAudit({
                         <button
                           type="button"
                           onClick={() => handleCopy(issue.id, issue.suggested_css!)}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-zinc-700 cursor-pointer"
+                          className="min-h-10 md:min-h-0 inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-xs font-medium text-zinc-200 transition hover:bg-zinc-700 cursor-pointer"
                         >
                           {copiedId === issue.id ? (
                             <>
@@ -215,7 +215,7 @@ export function AccessibilityAudit({
             </p>
           )}
 
-          <p className="text-[11px] leading-relaxed text-zinc-400">
+          <p className="text-xs leading-relaxed text-zinc-400">
             {hiddenCount > 0 &&
               `Mais ${plural(hiddenCount, "problema não listado", "problemas não listados")}. `}
             {(report.contrast_skipped ?? 0) > 0 &&

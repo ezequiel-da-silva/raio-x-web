@@ -280,7 +280,7 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-800 px-3.5 py-2 text-xs font-semibold text-zinc-100 transition hover:bg-zinc-700 cursor-pointer"
+            className="min-h-10 md:min-h-0 inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-800 px-3.5 py-2 text-xs font-semibold text-zinc-100 transition hover:bg-zinc-700 cursor-pointer"
           >
             <ArrowLeft className="h-4 w-4" />
             Voltar para análise
@@ -300,7 +300,7 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
             type="button"
             onClick={() => setSwapped((prev) => !prev)}
             disabled={isGeneratingBlueprint}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 hover:text-white disabled:opacity-50 cursor-pointer"
+            className="min-h-10 md:min-h-0 inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 hover:text-white disabled:opacity-50 cursor-pointer"
           >
             <ArrowLeftRight className="h-3.5 w-3.5" />
             Inverter A ↔ B
@@ -310,7 +310,7 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
             type="button"
             onClick={handleGenerateBlueprint}
             disabled={isGeneratingBlueprint}
-            className="inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2 text-xs font-semibold text-white shadow-md shadow-indigo-500/25 transition hover:bg-indigo-400 disabled:opacity-70 cursor-pointer"
+            className="min-h-10 md:min-h-0 inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2 text-xs font-semibold text-white shadow-md shadow-indigo-500/25 transition hover:bg-indigo-400 disabled:opacity-70 cursor-pointer"
           >
             {isGeneratingBlueprint ? (
               <>
@@ -343,7 +343,7 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
             type="button"
             onClick={handleGenerateBlueprint}
             disabled={isGeneratingBlueprint}
-            className="rounded-lg border border-rose-400/40 bg-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-100 transition hover:bg-rose-500/30 cursor-pointer"
+            className="min-h-10 md:min-h-0 rounded-lg border border-rose-400/40 bg-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-100 transition hover:bg-rose-500/30 cursor-pointer"
           >
             Tentar novamente
           </button>
@@ -367,7 +367,7 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
                     <p className="truncate text-sm font-semibold text-white">
                       {item.title || item.url}
                     </p>
-                    <span className="shrink-0 rounded-md border border-zinc-700 bg-zinc-800/80 px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
+                    <span className="shrink-0 rounded-md border border-zinc-700 bg-zinc-800/80 px-1.5 py-0.5 text-xs font-medium text-zinc-300">
                       {MODE_LABELS[item.mode]}
                     </span>
                   </div>
@@ -376,13 +376,13 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
                       href={item.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] text-indigo-400 hover:text-indigo-300 truncate max-w-full"
+                      className="inline-flex items-center gap-1 text-xs text-indigo-400 hover:text-indigo-300 truncate max-w-full"
                     >
                       <span className="truncate">{item.url}</span>
                       <ExternalLink className="h-3 w-3 shrink-0" />
                     </a>
                   ) : (
-                    <p className="truncate text-[11px] text-zinc-400">{item.url}</p>
+                    <p className="truncate text-xs text-zinc-400">{item.url}</p>
                   )}
                 </div>
               </div>
@@ -400,19 +400,19 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
 
               <div className="grid grid-cols-3 gap-2 text-xs">
                 <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-2.5">
-                  <div className="text-[10px] uppercase text-zinc-400">Nicho</div>
+                  <div className="text-xs uppercase text-zinc-400">Nicho</div>
                   <div className="mt-0.5 font-medium text-zinc-200 line-clamp-2">
                     {item.result.metadata.detected_niche}
                   </div>
                 </div>
                 <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-2.5">
-                  <div className="text-[10px] uppercase text-zinc-400">Tipo</div>
+                  <div className="text-xs uppercase text-zinc-400">Tipo</div>
                   <div className="mt-0.5 font-medium text-zinc-200">
                     {PAGE_TYPE_LABELS[item.result.metadata.page_type]}
                   </div>
                 </div>
                 <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-2.5">
-                  <div className="text-[10px] uppercase text-zinc-400">Tom</div>
+                  <div className="text-xs uppercase text-zinc-400">Tom</div>
                   <div className="mt-0.5 font-medium text-zinc-200 line-clamp-2">
                     {item.result.metadata.design_tone}
                   </div>
@@ -457,7 +457,7 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
                   </span>
                   <div className="flex items-center gap-2">
                     {isWinner && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-xs font-semibold text-emerald-300">
                         <Trophy className="h-3 w-3" />+{score - other} pts
                       </span>
                     )}
@@ -480,8 +480,8 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
                           style={{ backgroundColor: hex }}
                           title={`${label}: ${hex}`}
                         />
-                        <div className="text-[10px] text-zinc-400">{label}</div>
-                        <div className="font-mono text-[10px] text-zinc-400 truncate">
+                        <div className="text-xs text-zinc-400">{label}</div>
+                        <div className="font-mono text-xs text-zinc-400 truncate">
                           {hex}
                         </div>
                       </div>
@@ -496,13 +496,13 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
                     fonts.slice(0, 4).map((f) => (
                       <span
                         key={f}
-                        className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-300"
+                        className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-xs text-zinc-300"
                       >
                         {f}
                       </span>
                     ))
                   ) : (
-                    <span className="text-[11px] text-zinc-400">
+                    <span className="text-xs text-zinc-400">
                       Análise 100% visual (sem extração de DOM)
                     </span>
                   )}
@@ -546,11 +546,11 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
                   </span>
 
                   {winner === "tie" ? (
-                    <span className="rounded-full border border-zinc-700 bg-zinc-800 px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">
+                    <span className="rounded-full border border-zinc-700 bg-zinc-800 px-2.5 py-0.5 text-xs font-medium text-zinc-300">
                       Empate
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
                       <Trophy className="h-3 w-3" />
                       Vencedor: {winner} (+{Math.abs(diff)} pts)
                     </span>
@@ -632,7 +632,7 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
                 <span className="text-xs font-semibold text-zinc-200">
                   Blocos da Análise {slot}
                 </span>
-                <span className="font-mono text-[11px] text-zinc-400">
+                <span className="font-mono text-xs text-zinc-400">
                   {item.result.wireframe_blocks.length} blocos
                 </span>
               </div>
@@ -647,11 +647,11 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
                       <span className="text-xs font-semibold text-zinc-100">
                         {String(idx + 1).padStart(2, "0")}. {block.label}
                       </span>
-                      <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                      <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-xs text-zinc-400">
                         {HEIGHT_BADGE[block.relative_height]}
                       </span>
                     </div>
-                    <p className="text-[11px] leading-relaxed text-zinc-400">
+                    <p className="text-xs leading-relaxed text-zinc-400">
                       {block.purpose}
                     </p>
                   </div>
@@ -676,7 +676,7 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
                   Blueprint Consolidado (A + B)
                 </h3>
                 {blueprintModel && (
-                  <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[11px] font-medium text-emerald-300">
+                  <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-xs font-medium text-emerald-300">
                     {blueprintModel}
                   </span>
                 )}
@@ -692,7 +692,7 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
                 <button
                   type="button"
                   onClick={handleCopyMarkdown}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/40 bg-indigo-500/20 px-3.5 py-2 text-xs font-semibold text-indigo-100 transition hover:bg-indigo-500/30 cursor-pointer"
+                  className="min-h-10 md:min-h-0 inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/40 bg-indigo-500/20 px-3.5 py-2 text-xs font-semibold text-indigo-100 transition hover:bg-indigo-500/30 cursor-pointer"
                 >
                   {copiedMarkdown ? (
                     <>
@@ -710,7 +710,7 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
                 <button
                   type="button"
                   onClick={handleDownloadMarkdown}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-800 hover:text-white cursor-pointer"
+                  className="min-h-10 md:min-h-0 inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-800 hover:text-white cursor-pointer"
                 >
                   <Download className="h-3.5 w-3.5" />
                   Baixar .md
@@ -764,10 +764,10 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
                               className="h-10 w-full rounded-md border border-white/10"
                               style={{ backgroundColor: hex }}
                             />
-                            <div className="text-[11px] font-medium text-zinc-200">
+                            <div className="text-xs font-medium text-zinc-200">
                               {label}
                             </div>
-                            <div className="font-mono text-[10px] text-zinc-400 uppercase">
+                            <div className="font-mono text-xs text-zinc-400 uppercase">
                               {hex}
                             </div>
                           </div>
@@ -808,7 +808,7 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
                       {blueprint.recommended_typography.radius_tokens.map((tok, i) => (
                         <span
                           key={`${tok}-${i}`}
-                          className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-0.5 font-mono text-[11px] text-zinc-300"
+                          className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-0.5 font-mono text-xs text-zinc-300"
                         >
                           {tok}
                         </span>
@@ -841,7 +841,7 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
                               {String(idx + 1).padStart(2, "0")}. {block.section_name}
                             </span>
                             <span
-                              className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${badgeStyle}`}
+                              className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-xs font-semibold ${badgeStyle}`}
                             >
                               Inspirado em {block.inspired_by}
                             </span>
@@ -853,7 +853,7 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
                             {block.key_elements.map((el, elIdx) => (
                               <span
                                 key={`${el}-${elIdx}`}
-                                className="rounded-md bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-300 border border-zinc-800"
+                                className="rounded-md bg-zinc-900 px-2 py-0.5 text-xs text-zinc-300 border border-zinc-800"
                               >
                                 {el}
                               </span>

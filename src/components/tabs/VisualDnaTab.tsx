@@ -216,7 +216,7 @@ export function VisualDnaTab({
                     className="flex h-20 w-full items-end justify-between p-2.5"
                     style={{ backgroundColor: hex, color: textColor, filter: visionFilter }}
                   >
-                    <span className="rounded bg-black/25 px-1.5 py-0.5 text-[10px] font-semibold backdrop-blur-xs whitespace-nowrap">
+                    <span className="rounded bg-black/25 px-1.5 py-0.5 min-w-0 text-xs font-semibold backdrop-blur-xs">
                       {wcag ? `WCAG ${wcag} vs ${textColor}` : label}
                     </span>
                     {copiedKey === `token-${key}` ? (
@@ -282,14 +282,14 @@ export function VisualDnaTab({
 
             {deterministic.fontSizes.length > 0 && (
               <div className="pt-2 border-t border-zinc-800/80">
-                <p className="mb-2 text-[11px] uppercase tracking-wider text-zinc-400">
+                <p className="mb-2 text-xs uppercase tracking-wider text-zinc-400">
                   Escala Tipográfica Frequente
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {deterministic.fontSizes.map((size) => (
                     <span
                       key={size}
-                      className="rounded bg-zinc-800/80 px-2 py-0.5 font-mono text-[11px] text-zinc-300"
+                      className="rounded bg-zinc-800/80 px-2 py-0.5 font-mono text-xs text-zinc-300"
                     >
                       {size}
                     </span>
@@ -300,14 +300,14 @@ export function VisualDnaTab({
 
             {deterministic.borderRadii.length > 0 && (
               <div className="pt-2 border-t border-zinc-800/80">
-                <p className="mb-2 text-[11px] uppercase tracking-wider text-zinc-400">
+                <p className="mb-2 text-xs uppercase tracking-wider text-zinc-400">
                   Raios de Borda Detectados
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {deterministic.borderRadii.map((radius) => (
                     <span
                       key={radius}
-                      className="rounded bg-zinc-800/80 px-2 py-0.5 font-mono text-[11px] text-zinc-300"
+                      className="rounded bg-zinc-800/80 px-2 py-0.5 font-mono text-xs text-zinc-300"
                     >
                       {radius}
                     </span>
@@ -316,7 +316,7 @@ export function VisualDnaTab({
               </div>
             )}
             {visualDna?.css_variables_snippet.includes("/* estimado */") && (
-              <p className="text-[11px] text-zinc-400">
+              <p className="text-xs text-zinc-400">
                 Raios marcados como &quot;estimado&quot; no código não foram detectados na página.
               </p>
             )}
@@ -354,14 +354,14 @@ export function VisualDnaTab({
                       style={{ backgroundColor: color.hex, filter: visionFilter }}
                     />
                     <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="truncate font-mono text-[11px] font-medium text-zinc-200 whitespace-nowrap">
+                      <div className="truncate font-mono text-xs font-medium text-zinc-200 whitespace-nowrap">
                         {copiedKey === `det-${color.hex}` ? "Copiado!" : color.hex}
                       </div>
                       <div className="flex items-center gap-1.5 whitespace-nowrap">
-                        <span className="font-mono text-[10px] text-zinc-400">
+                        <span className="font-mono text-xs text-zinc-400">
                           {color.percentage}%
                         </span>
-                        <span className="rounded bg-zinc-800 px-1.5 py-0.25 text-[9px] font-medium uppercase tracking-wide text-zinc-400">
+                        <span className="rounded bg-zinc-800 px-1.5 py-0.25 text-xs font-medium uppercase tracking-wide text-zinc-400">
                           {shortRole}
                         </span>
                       </div>
@@ -386,7 +386,7 @@ export function VisualDnaTab({
               <button
                 type="button"
                 onClick={() => handleCopy("tailwind", formattedTailwind)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:bg-zinc-700 cursor-pointer"
+                className="min-h-10 md:min-h-0 inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:bg-zinc-700 cursor-pointer"
               >
                 {copiedKey === "tailwind" ? (
                   <>
@@ -415,7 +415,7 @@ export function VisualDnaTab({
               <button
                 type="button"
                 onClick={() => handleCopy("css", formattedCss)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:bg-zinc-700 cursor-pointer"
+                className="min-h-10 md:min-h-0 inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:bg-zinc-700 cursor-pointer"
               >
                 {copiedKey === "css" ? (
                   <>

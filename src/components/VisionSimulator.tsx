@@ -39,7 +39,7 @@ export function VisionModeSelect({ mode, onChange }: VisionModeSelectProps) {
   return (
     <label
       title="Simular daltonismo"
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border bg-zinc-950 px-2 py-1 text-[11px] font-medium transition focus-within:ring-2 focus-within:ring-indigo-500/60 ${
+      className={`inline-flex min-h-10 md:min-h-0 shrink-0 items-center gap-1.5 rounded-lg border bg-zinc-950 px-2 py-1 text-xs font-medium transition focus-within:ring-2 focus-within:ring-indigo-500/60 ${
         isActive
           ? "border-indigo-500 text-indigo-200"
           : "border-zinc-800 text-zinc-400 hover:text-zinc-200"
@@ -50,7 +50,7 @@ export function VisionModeSelect({ mode, onChange }: VisionModeSelectProps) {
         aria-label="Simulador de visão e daltonismo"
         value={mode}
         onChange={(e) => onChange(e.target.value as VisionMode)}
-        className="cursor-pointer bg-zinc-950 focus:outline-none"
+        className="min-h-10 md:min-h-0 cursor-pointer bg-zinc-950 focus:outline-none"
       >
         {VISION_MODES.map(({ value, label }) => (
           <option key={value} value={value}>

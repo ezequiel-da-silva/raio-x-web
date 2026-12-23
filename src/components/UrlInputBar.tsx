@@ -143,7 +143,7 @@ export function UrlInputBar({
               placeholder="Cole a URL do site (ex: https://linear.app ou stripe.com)"
               disabled={isLoading}
               aria-label="URL do site para análise"
-              className="w-full bg-transparent text-sm sm:text-base text-zinc-100 placeholder:text-zinc-400 focus:outline-none disabled:opacity-60"
+              className="min-h-10 md:min-h-0 w-full bg-transparent text-base text-zinc-100 placeholder:text-zinc-400 focus:outline-none disabled:opacity-60"
             />
           </div>
 
@@ -162,7 +162,7 @@ export function UrlInputBar({
                   disabled={isLoading}
                   onClick={() => fileInputRef.current?.click()}
                   title="Enviar print manualmente (PNG, JPEG ou WebP até 5 MB)"
-                  className={`${isLoading ? "hidden sm:inline-flex" : "inline-flex"} items-center justify-center gap-1.5 rounded-xl border border-zinc-700/90 bg-zinc-800/80 px-3.5 py-2.5 text-sm font-medium text-zinc-200 transition hover:bg-zinc-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer shrink-0`}
+                  className={`${isLoading ? "hidden sm:inline-flex" : "inline-flex"} min-h-10 md:min-h-0 min-w-10 items-center justify-center gap-1.5 rounded-xl border border-zinc-700/90 bg-zinc-800/80 px-3.5 py-2.5 text-sm font-medium text-zinc-200 transition hover:bg-zinc-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer shrink-0`}
                 >
                   <ImagePlus className="h-4 w-4 text-indigo-400" />
                   <span className="hidden sm:inline">Enviar print</span>
@@ -220,7 +220,7 @@ export function UrlInputBar({
               aria-checked={mode === "fold"}
               disabled={isLoading}
               onClick={() => onModeChange("fold")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition cursor-pointer disabled:opacity-60 ${
+              className={`min-h-10 md:min-h-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition cursor-pointer disabled:opacity-60 ${
                 mode === "fold"
                   ? "bg-indigo-500/20 text-indigo-200 border border-indigo-500/40"
                   : "text-zinc-400 hover:text-zinc-200 border border-transparent"
@@ -235,7 +235,7 @@ export function UrlInputBar({
               aria-checked={mode === "full"}
               disabled={isLoading}
               onClick={() => onModeChange("full")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition cursor-pointer disabled:opacity-60 ${
+              className={`min-h-10 md:min-h-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition cursor-pointer disabled:opacity-60 ${
                 mode === "full"
                   ? "bg-indigo-500/20 text-indigo-200 border border-indigo-500/40"
                   : "text-zinc-400 hover:text-zinc-200 border border-transparent"
@@ -273,7 +273,7 @@ export function UrlInputBar({
               return (
                 <div
                   key={step.key}
-                  className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                  className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
                     isDone
                       ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
                       : isActive

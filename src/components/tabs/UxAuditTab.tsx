@@ -89,7 +89,7 @@ function FocusSectionButton({ onClick }: { onClick: () => void }) {
     <button
       type="button"
       onClick={onClick}
-      className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-300 transition hover:bg-indigo-500/20 hover:text-indigo-200 cursor-pointer"
+      className="min-h-10 md:min-h-0 inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-xs font-medium text-indigo-300 transition hover:bg-indigo-500/20 hover:text-indigo-200 cursor-pointer"
     >
       <LocateFixed className="h-3 w-3" />
       Ver na página
@@ -178,7 +178,7 @@ export function UxAuditTab({
                     <p className="text-xs text-zinc-400">{card.subtitle}</p>
                   </div>
                   <span
-                    className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${style.badge}`}
+                    className={`rounded-full border px-2 py-0.5 text-xs font-medium ${style.badge}`}
                   >
                     {style.label}
                   </span>
@@ -307,7 +307,7 @@ export function UxAuditTab({
             <div className="hidden overflow-x-auto md:block">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-zinc-800 bg-zinc-950/50 text-[11px] uppercase tracking-wider text-zinc-400">
+                  <tr className="border-b border-zinc-800 bg-zinc-950/50 text-xs uppercase tracking-wider text-zinc-400">
                     <th className="px-5 py-3 font-medium">Elemento</th>
                     <th className="px-5 py-3 font-medium">Atual</th>
                     <th className="px-5 py-3 font-medium">Sugerido</th>

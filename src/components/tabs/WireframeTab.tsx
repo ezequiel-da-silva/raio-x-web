@@ -533,12 +533,12 @@ export function WireframeTab({
               <span className="text-xs font-semibold text-zinc-100">
                 {blocks.length} {blocks.length === 1 ? "seção mapeada" : "seções mapeadas"}
               </span>
-              <span className="hidden sm:inline font-mono text-[11px] text-zinc-400">
+              <span className="hidden sm:inline font-mono text-xs text-zinc-400">
                 · 1440px Desktop
               </span>
               {screenshotBase64 && (
                 <span
-                  className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${
+                  className={`rounded-md border px-1.5 py-0.5 text-xs font-medium ${
                     usesRealCoords
                       ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
                       : "border-zinc-700 bg-zinc-900 text-zinc-400"
@@ -549,7 +549,7 @@ export function WireframeTab({
               )}
             </div>
             {flowSummary && (
-              <p className="truncate text-[11px] text-zinc-400">
+              <p className="truncate text-xs text-zinc-400">
                 <span className="font-medium text-zinc-400">Fluxo:</span>{" "}
                 {flowSummary}
               </p>
@@ -557,11 +557,11 @@ export function WireframeTab({
           </div>
 
           {screenshotBase64 && (
-            <div className="inline-flex shrink-0 rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
+            <div className="inline-flex shrink-0 rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-xs">
               <button
                 type="button"
                 onClick={() => handleViewModeChange("split")}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
+                className={`min-h-10 md:min-h-0 inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
                   viewMode === "split"
                     ? "bg-indigo-500 text-white"
                     : "text-zinc-400 hover:text-zinc-200"
@@ -573,7 +573,7 @@ export function WireframeTab({
               <button
                 type="button"
                 onClick={() => handleViewModeChange("wireframe")}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
+                className={`min-h-10 md:min-h-0 inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
                   viewMode === "wireframe"
                     ? "bg-indigo-500 text-white"
                     : "text-zinc-400 hover:text-zinc-200"
@@ -599,7 +599,7 @@ export function WireframeTab({
               ref={captureColumnRef}
               className="scroll-mt-36 lg:col-span-5 lg:sticky lg:top-36 lg:self-start space-y-2"
             >
-              <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400 px-1">
+              <div className="flex items-center justify-between gap-2 text-xs text-zinc-400 px-1">
                 <span className="font-semibold text-zinc-200">Versão Atual</span>
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-zinc-400">
@@ -614,7 +614,7 @@ export function WireframeTab({
                       type="button"
                       onClick={handleClearSelection}
                       title="Limpar seleção (Esc)"
-                      className="inline-flex items-center gap-0.5 rounded-md border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[10px] font-medium text-zinc-300 transition hover:bg-zinc-800 hover:text-white cursor-pointer"
+                      className="min-h-10 md:min-h-0 inline-flex items-center gap-0.5 rounded-md border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 hover:text-white cursor-pointer"
                     >
                       <X className="h-2.5 w-2.5" />
                       Limpar
@@ -690,7 +690,7 @@ export function WireframeTab({
           {/* Coluna Direita (ou Full): Timeline Sequencial de Blocos */}
           <div className={isSplit ? "lg:col-span-7 space-y-3" : "space-y-3"}>
             {isSplit && (
-              <div className="flex items-center justify-between text-[11px] text-zinc-400 px-1">
+              <div className="flex items-center justify-between text-xs text-zinc-400 px-1">
                 <span className="font-semibold text-zinc-200">Arquitetura da Página</span>
                 <span className="font-mono text-zinc-400">
                   {lockedIndex !== null
@@ -749,17 +749,17 @@ export function WireframeTab({
                         <h3 className="text-sm sm:text-[15px] font-semibold text-zinc-100 leading-snug">
                           {block.label}
                         </h3>
-                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                           {isSplit && !bands[index] && (
-                            <span className="rounded-md border border-amber-500/25 bg-amber-950/20 px-2 py-0.5 text-[11px] font-medium text-amber-200/90">
+                            <span className="rounded-md border border-amber-500/25 bg-amber-950/20 px-2 py-0.5 text-xs font-medium text-amber-200/90">
                               Fora da captura
                             </span>
                           )}
-                          <span className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-[11px] text-zinc-400">
+                          <span className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-xs text-zinc-400">
                             #{block.id}
                           </span>
                           <span
-                            className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${badge.className}`}
+                            className={`rounded-md border px-2 py-0.5 text-xs font-medium ${badge.className}`}
                           >
                             {badge.label}
                           </span>
@@ -775,7 +775,7 @@ export function WireframeTab({
                           {chips.map((chip) => (
                             <span
                               key={chip}
-                              className="rounded-md border border-zinc-800/90 bg-zinc-950/80 px-2 py-0.5 text-[10px] font-medium text-zinc-400"
+                              className="rounded-md border border-zinc-800/90 bg-zinc-950/80 px-2 py-0.5 text-xs font-medium text-zinc-400"
                             >
                               {chip}
                             </span>

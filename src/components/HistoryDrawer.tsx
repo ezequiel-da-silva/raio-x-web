@@ -94,7 +94,7 @@ function ClearHistoryControl({ count, onConfirm }: { count: number; onConfirm: (
         // Ao cancelar, o foco volta para cá em vez de sair do painel
         autoFocus={step === "cancelled"}
         onClick={() => setStep("confirming")}
-        className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-800 py-2 text-[11px] font-medium text-zinc-400 transition hover:border-rose-500/40 hover:bg-rose-950/30 hover:text-rose-300 cursor-pointer"
+        className="min-h-10 md:min-h-0 flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-800 py-2 text-xs font-medium text-zinc-400 transition hover:border-rose-500/40 hover:bg-rose-950/30 hover:text-rose-300 cursor-pointer"
       >
         <Trash2 className="h-3.5 w-3.5" />
         Limpar todo o histórico
@@ -117,14 +117,14 @@ function ClearHistoryControl({ count, onConfirm }: { count: number; onConfirm: (
           type="button"
           autoFocus
           onClick={() => setStep("cancelled")}
-          className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 cursor-pointer"
+          className="min-h-10 md:min-h-0 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 cursor-pointer"
         >
           Cancelar
         </button>
         <button
           type="button"
           onClick={onConfirm}
-          className="rounded-lg border border-rose-500/50 bg-rose-500/20 px-3 py-2 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/30 cursor-pointer"
+          className="min-h-10 md:min-h-0 rounded-lg border border-rose-500/50 bg-rose-500/20 px-3 py-2 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/30 cursor-pointer"
         >
           Apagar tudo
         </button>
@@ -245,7 +245,7 @@ export function HistoryDrawer({
               <h2 className="text-sm font-semibold text-white">
                 Histórico Local ({analyses.length})
               </h2>
-              <p className="text-[11px] text-zinc-400">
+              <p className="text-xs text-zinc-400">
                 Salvo no navegador via IndexedDB (até 30 análises)
               </p>
             </div>
@@ -256,7 +256,7 @@ export function HistoryDrawer({
             type="button"
             onClick={onClose}
             aria-label="Fechar histórico"
-            className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-white cursor-pointer"
+            className="min-h-10 md:min-h-0 min-w-10 md:min-w-0 inline-flex items-center justify-center rounded-lg p-1.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-white cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -264,15 +264,15 @@ export function HistoryDrawer({
 
         {/* Busca e Filtros */}
         <div className="space-y-3 border-b border-zinc-800/80 px-5 py-3.5">
-          <div className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 focus-within:border-indigo-500/60">
+          <div className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-0.5 md:py-2 focus-within:border-indigo-500/60">
             <Search className="h-4 w-4 shrink-0 text-zinc-500" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               aria-label="Buscar no histórico"
-              placeholder="Buscar por URL, título ou nicho..."
-              className="w-full bg-transparent text-xs text-zinc-100 placeholder:text-zinc-400 focus:outline-none"
+              placeholder="Buscar URL, título ou nicho"
+              className="min-h-10 md:min-h-0 w-full bg-transparent text-base md:text-xs text-zinc-100 placeholder:text-zinc-400 focus:outline-none"
             />
           </div>
 
@@ -282,7 +282,7 @@ export function HistoryDrawer({
                 key={filter.id}
                 type="button"
                 onClick={() => setPageTypeFilter(filter.id)}
-                className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                className={`min-h-10 md:min-h-0 rounded-lg border px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
                   pageTypeFilter === filter.id
                     ? "border-indigo-500/50 bg-indigo-500/20 text-indigo-200"
                     : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200"
@@ -344,28 +344,28 @@ export function HistoryDrawer({
                         <p className="truncate text-xs font-semibold text-zinc-100">
                           {item.title || item.url}
                         </p>
-                        <span className="shrink-0 font-mono text-[11px] font-semibold text-emerald-400">
+                        <span className="shrink-0 font-mono text-xs font-semibold text-emerald-400">
                           UX {avgUx}
                         </span>
                       </div>
 
-                      <p className="truncate text-[11px] text-zinc-400">{item.url}</p>
+                      <p className="truncate text-xs text-zinc-400">{item.url}</p>
 
                       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                         <span
-                          className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${modeBadge.className}`}
+                          className={`rounded border px-1.5 py-0.5 text-xs font-medium ${modeBadge.className}`}
                         >
                           {modeBadge.label}
                         </span>
                         {isPartialAnalysis(item.result) && (
-                          <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                          <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-xs font-medium text-amber-300">
                             Redesign pendente
                           </span>
                         )}
-                        <span className="truncate max-w-[140px] rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                        <span className="truncate max-w-[140px] rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 text-xs text-zinc-400">
                           {item.result.metadata.detected_niche}
                         </span>
-                        <span className="text-[10px] text-zinc-400">
+                        <span className="text-xs text-zinc-400">
                           {formatDatePtBr(item.createdAt)}
                         </span>
                       </div>
@@ -378,7 +378,7 @@ export function HistoryDrawer({
                       <button
                         type="button"
                         onClick={() => onOpenAnalysis(item)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1 text-[11px] font-medium text-zinc-100 transition hover:bg-zinc-700 cursor-pointer"
+                        className="min-h-10 md:min-h-0 inline-flex items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-100 transition hover:bg-zinc-700 cursor-pointer"
                       >
                         <ExternalLink className="h-3 w-3" />
                         Abrir
@@ -387,7 +387,7 @@ export function HistoryDrawer({
                       <button
                         type="button"
                         onClick={() => onToggleCompareId(item.id)}
-                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                        className={`min-h-10 md:min-h-0 inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
                           isSelectedForCompare
                             ? "border-indigo-400/50 bg-indigo-500/20 text-indigo-200"
                             : "border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
@@ -412,7 +412,7 @@ export function HistoryDrawer({
                       onClick={() => onDeleteAnalysis(item.id)}
                       title="Excluir análise"
                       aria-label={`Excluir análise: ${item.title || item.url}`}
-                      className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-rose-950/50 hover:text-rose-400 cursor-pointer"
+                      className="min-h-10 md:min-h-0 min-w-10 md:min-w-0 inline-flex items-center justify-center rounded-lg p-1.5 text-zinc-400 transition hover:bg-rose-950/50 hover:text-rose-400 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -446,7 +446,7 @@ export function HistoryDrawer({
               ref={undoButtonRef}
               type="button"
               onClick={() => onUndoDelete(undoNotice.item)}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/25 cursor-pointer"
+              className="min-h-10 md:min-h-0 inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/25 cursor-pointer"
             >
               <Undo2 className="h-3.5 w-3.5" />
               {undoNotice.hasFailed ? "Tentar de novo" : "Desfazer"}
@@ -460,7 +460,7 @@ export function HistoryDrawer({
             type="button"
             disabled={selectedCompareIds.length !== 2}
             onClick={onStartCompare}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-xs font-semibold text-white shadow-sm shadow-indigo-500/30 transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+            className="min-h-10 md:min-h-0 flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-xs font-semibold text-white shadow-sm shadow-indigo-500/30 transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
           >
             <Columns2 className="h-4 w-4" />
             {selectedCompareIds.length === 2
