@@ -5,6 +5,7 @@ import {
   type CleanupStats,
 } from "./cleaner";
 import { collectAccessibilityData } from "./accessibility";
+import { getServerlessChromiumPath } from "./chromium";
 import { buildAccessibilityReport } from "@/lib/analyzer/accessibility";
 
 export interface ElementBoundingBox {
@@ -222,9 +223,7 @@ function formatNavigationError(err: unknown): string {
     return "Não foi possível validar o certificado de segurança (HTTPS/SSL) do site.";
   }
 
-  return clean
-    ? `Não foi possível acessar a URL (${clean}). Verifique o endereço e sua conexão.`
-    : "Não foi possível acessar a URL. Verifique o endereço e sua conexão.";
+  return "Não foi possível acessar a URL. Verifique o endereço e sua conexão.";
 }
 
 /**
@@ -359,8 +358,8 @@ async function launchBrowser(): Promise<Browser> {
       // Fallback silencioso para versões sem o setter
     }
 
-    const executablePath = await serverlessChromium.executablePath();
-    console.log(`[Scraper] Chromium serverless extraído em: ${executablePath}`);
+    const executablePath = await getServerlessChromiumPath();
+    console.log(`[Scraper] Chromium serverless pronto em: ${executablePath}`);
     const mergedArgs = Array.from(
       new Set([...serverlessChromium.args, ...args])
     );
@@ -372,7 +371,7 @@ async function launchBrowser(): Promise<Browser> {
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      throw new Error(`Falha ao iniciar Chromium serverless: ${msg}`);
+      throw new Error(`Falha ao iniciar Chromium serverless: ${msg}`, { cause: err });
     }
   }
 
@@ -459,7 +458,7 @@ export async function scrapePage(
           await page.waitForTimeout(NAVIGATION_RETRY_DELAY_MS);
           continue;
         }
-        throw new Error(formatNavigationError(err));
+        throw new Error(formatNavigationError(err), { cause: err });
       }
     }
 

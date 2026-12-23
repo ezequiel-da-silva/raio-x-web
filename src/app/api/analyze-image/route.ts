@@ -133,6 +133,7 @@ export async function POST(request: Request): Promise<Response> {
 
     return Response.json({ ...aiResult, modelUsed });
   } catch (err) {
+    console.error("[AnalyzeImage] Erro na análise:", err);
     const raw = err instanceof Error ? err.message : String(err);
     const lower = raw.toLowerCase();
     let message = "Não foi possível analisar a imagem enviada. Tente novamente em alguns instantes.";
@@ -150,7 +151,7 @@ export async function POST(request: Request): Promise<Response> {
     } else if (lower.includes("tempo limite")) {
       message = "O Gemini não respondeu a tempo. Tente enviar novamente em alguns instantes.";
     } else if (lower.includes("gemini_api_key")) {
-      message = raw;
+      message = "A análise com IA está indisponível no momento. Tente novamente mais tarde.";
     }
     return Response.json({ error: message }, { status: 500 });
   }

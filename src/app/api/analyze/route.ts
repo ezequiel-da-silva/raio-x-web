@@ -158,12 +158,15 @@ const INVALID_URL_PATTERNS = [
   /^Não foi possível resolver o domínio/i,
 ];
 
+/**
+ * Converte o erro em mensagem para o usuário. O texto original nunca é repassado, exceto nas
+ * mensagens escritas por nós em INVALID_URL_PATTERNS; o detalhe técnico fica nos logs.
+ */
 function classifyError(error: unknown): { code: string; message: string } {
   if (error instanceof z.ZodError) {
-    const firstIssue = error.issues[0];
     return {
       code: "VALIDATION_ERROR",
-      message: firstIssue?.message || "Dados de entrada ou resposta da IA inválidos.",
+      message: "A IA retornou uma resposta em formato inesperado. Tente novamente.",
     };
   }
 
@@ -174,17 +177,34 @@ function classifyError(error: unknown): { code: string; message: string } {
     return { code: "INVALID_URL", message: rawMessage };
   }
 
+  // Antes dos demais: o log do navegador traz URLs e números que casariam com outros padrões
+  if (
+    lower.includes("falha ao iniciar chromium") ||
+    lower.includes("browsertype.launch") ||
+    lower.includes("executable doesn't exist")
+  ) {
+    return {
+      code: "SCRAPER_ERROR",
+      message:
+        "Não foi possível abrir o site para análise agora. Tente novamente em alguns instantes.",
+    };
+  }
+
   if (lower.includes("timeout") || lower.includes("tempo limite")) {
     return {
       code: "TIMEOUT",
       message:
-        rawMessage ||
-        "Tempo limite excedido ao carregar a página. Tente novamente ou teste outra URL.",
+        lower.includes("gemini") || lower.includes("modelo")
+          ? "A IA não respondeu a tempo. Tente novamente em alguns instantes."
+          : "O site demorou demais para carregar. Verifique se ele está acessível e tente novamente.",
     };
   }
 
   if (lower.includes("gemini_api_key")) {
-    return { code: "MISSING_API_KEY", message: rawMessage };
+    return {
+      code: "MISSING_API_KEY",
+      message: "A análise com IA está indisponível no momento. Tente novamente mais tarde.",
+    };
   }
 
   if (
@@ -220,32 +240,13 @@ function classifyError(error: unknown): { code: string; message: string } {
     return {
       code: "AI_API_ERROR",
       message:
-        "Não foi possível concluir a análise com a IA do Gemini. Verifique sua chave de API ou tente novamente em alguns instantes.",
-    };
-  }
-
-  if (
-    lower.includes("executable doesn't exist") ||
-    lower.includes("playwright") ||
-    lower.includes("falha ao iniciar chromium")
-  ) {
-    const detail = rawMessage
-      .replace(/\u001b\[[0-9;]*m/g, "")
-      .split(/\r?\n/)[0]
-      .replace(/Call log:.*$/i, "")
-      .trim()
-      .slice(0, 280);
-    return {
-      code: "SCRAPER_ERROR",
-      message: detail
-        ? `Erro ao iniciar o Chromium no servidor (${detail}). Se estiver na Vercel, verifique os logs da função (aba Logs) para o erro completo.`
-        : "Erro ao iniciar o Chromium no servidor. Verifique os logs da função para o erro completo.",
+        "Não foi possível concluir a análise com a IA do Gemini. Tente novamente em alguns instantes.",
     };
   }
 
   return {
     code: "INTERNAL_ERROR",
-    message: rawMessage || "Erro inesperado durante a análise do site.",
+    message: "Ocorreu um erro inesperado durante a análise. Tente novamente em alguns instantes.",
   };
 }
 

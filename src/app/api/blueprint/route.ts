@@ -33,8 +33,8 @@ const RequestBodySchema = z.object({
 function formatBlueprintError(err: unknown): { status: number; error: string } {
   if (err instanceof z.ZodError) {
     return {
-      status: 400,
-      error: err.issues[0]?.message || "Dados das análises inválidos para gerar o Blueprint.",
+      status: 502,
+      error: "A IA retornou um Blueprint em formato inesperado. Tente novamente.",
     };
   }
 
@@ -42,7 +42,10 @@ function formatBlueprintError(err: unknown): { status: number; error: string } {
   const lower = raw.toLowerCase();
 
   if (lower.includes("gemini_api_key")) {
-    return { status: 500, error: raw };
+    return {
+      status: 500,
+      error: "A geração com IA está indisponível no momento. Tente novamente mais tarde.",
+    };
   }
   if (raw.includes("429") || raw.includes("RESOURCE_EXHAUSTED") || lower.includes("quota")) {
     return {
@@ -106,6 +109,7 @@ export async function POST(request: Request): Promise<Response> {
 
     return Response.json({ ...result, modelUsed });
   } catch (err) {
+    console.error("[Blueprint] Erro na geração:", err);
     const { status, error } = formatBlueprintError(err);
     return Response.json({ error }, { status });
   }
