@@ -372,6 +372,8 @@ export function WireframeTab({
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [lockedIndex, setLockedIndex] = useState<number | null>(null);
 
+  const captureColumnRef = useRef<HTMLDivElement>(null);
+  const captureImageRef = useRef<HTMLImageElement>(null);
   const screenshotScrollRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<Array<HTMLLIElement | null>>([]);
 
@@ -418,11 +420,14 @@ export function WireframeTab({
       const viewportHeight = container.clientHeight;
       if (totalHeight <= viewportHeight) return;
 
-      const bandCenterY = ((band.topPct + band.heightPct / 2) / 100) * totalHeight;
-      const targetTop = Math.max(
-        0,
-        Math.min(totalHeight - viewportHeight, bandCenterY - viewportHeight / 2)
-      );
+      const bandTop = (band.topPct / 100) * totalHeight;
+      const bandHeight = (band.heightPct / 100) * totalHeight;
+      // Faixa maior que a moldura: alinha pelo topo, onde fica o pin
+      const idealTop =
+        bandHeight > viewportHeight
+          ? bandTop - 8
+          : bandTop + bandHeight / 2 - viewportHeight / 2;
+      const targetTop = Math.max(0, Math.min(totalHeight - viewportHeight, idealTop));
 
       container.scrollTo({
         top: targetTop,
@@ -447,17 +452,31 @@ export function WireframeTab({
     setLockedIndex(initialFocusedIndex);
     setHoveredIndex(null);
 
-    const timer = window.setTimeout(() => {
+    let isCancelled = false;
+    const timer = window.setTimeout(async () => {
+      // Sem a imagem carregada, a captura ainda não tem altura para rolar
+      await captureImageRef.current?.decode().catch(() => undefined);
+      if (isCancelled) return;
+
       scrollScreenshotToBand(initialFocusedIndex);
-      cardRefs.current[initialFocusedIndex]?.scrollIntoView({
-        behavior: "smooth",
-        block: "center",
-      });
+      // Com as colunas empilhadas, o card fica longe da captura: mostra a faixa destacada
+      const isStacked = !window.matchMedia("(min-width: 1024px)").matches;
+      if (isStacked && bands[initialFocusedIndex] && captureColumnRef.current) {
+        captureColumnRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else {
+        cardRefs.current[initialFocusedIndex]?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      }
       onConsumeFocus?.();
     }, 90);
 
-    return () => window.clearTimeout(timer);
-  }, [initialFocusedIndex, blocks, scrollScreenshotToBand, onConsumeFocus]);
+    return () => {
+      isCancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [initialFocusedIndex, blocks, bands, scrollScreenshotToBand, onConsumeFocus]);
 
   const handleCardEnter = (index: number) => {
     setHoveredIndex(index);
@@ -576,7 +595,10 @@ export function WireframeTab({
         >
           {/* Coluna Esquerda Sticky: Versão Atual + Pins Interativos */}
           {isSplit && screenshotBase64 && (
-            <div className="lg:col-span-5 lg:sticky lg:top-20 lg:self-start space-y-2">
+            <div
+              ref={captureColumnRef}
+              className="scroll-mt-20 lg:col-span-5 lg:sticky lg:top-20 lg:self-start space-y-2"
+            >
               <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400 px-1">
                 <span className="font-semibold text-zinc-200">Versão Atual</span>
                 <div className="flex items-center gap-2">
@@ -608,6 +630,7 @@ export function WireframeTab({
                 <div className="relative w-full">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
+                    ref={captureImageRef}
                     src={
                       fullPageScreenshotBase64
                         ? `data:image/jpeg;base64,${fullPageScreenshotBase64}`

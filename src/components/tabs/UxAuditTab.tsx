@@ -84,6 +84,19 @@ function getScoreStyle(score: number) {
   };
 }
 
+function FocusSectionButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-300 transition hover:bg-indigo-500/20 hover:text-indigo-200 cursor-pointer"
+    >
+      <LocateFixed className="h-3 w-3" />
+      Ver na página
+    </button>
+  );
+}
+
 export function UxAuditTab({
   uxAudit,
   accessibility,
@@ -258,65 +271,94 @@ export function UxAuditTab({
         </div>
 
         {uxAudit.microcopy_suggestions.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-zinc-800 bg-zinc-950/50 text-[11px] uppercase tracking-wider text-zinc-400">
-                  <th className="px-5 py-3 font-medium">Elemento</th>
-                  <th className="px-5 py-3 font-medium">Atual</th>
-                  <th className="px-5 py-3 font-medium">Sugerido</th>
-                  <th className="px-5 py-3 font-medium">Motivo</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-800/80 text-sm">
-                {uxAudit.microcopy_suggestions.map((item, idx) => {
-                  const targetSectionIdx = resolveMicrocopySectionIndex(
-                    item,
-                    wireframeBlocks
-                  );
-                  return (
-                    <tr
-                      key={`${item.element}-${idx}`}
-                      className="hover:bg-zinc-900/80 transition-colors align-top"
-                    >
-                      <td className="px-5 py-4 font-medium text-zinc-200 whitespace-nowrap">
-                        <div className="flex flex-col items-start gap-2">
-                          <span className="inline-flex items-center gap-1.5 rounded-md bg-zinc-800 px-2.5 py-1 text-xs">
-                            <Sparkles className="h-3 w-3 text-indigo-400" />
-                            {item.element}
+          <>
+            {/* Celular: cartões, para que "Sugerido" e "Motivo" não fiquem escondidos na rolagem lateral */}
+            <ul className="divide-y divide-zinc-800/80 md:hidden">
+              {uxAudit.microcopy_suggestions.map((item, idx) => {
+                const targetSectionIdx = resolveMicrocopySectionIndex(item, wireframeBlocks);
+                return (
+                  <li key={`${item.element}-${idx}`} className="space-y-3 p-5 text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-200">
+                        <Sparkles className="h-3 w-3 shrink-0 text-indigo-400" />
+                        {item.element}
+                      </span>
+                      {targetSectionIdx !== null && onFocusWireframeSection && (
+                        <FocusSectionButton
+                          onClick={() => onFocusWireframeSection(targetSectionIdx)}
+                        />
+                      )}
+                    </div>
+                    <div className="space-y-1.5 break-words">
+                      <p className="text-zinc-400 line-through decoration-rose-500/60">
+                        “{item.current}”
+                      </p>
+                      <p className="flex items-start gap-1.5 font-medium text-emerald-300">
+                        <ArrowRight className="mt-1 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                        <span className="min-w-0">“{item.suggested}”</span>
+                      </p>
+                    </div>
+                    <p className="text-xs leading-relaxed text-zinc-300">{item.reason}</p>
+                  </li>
+                );
+              })}
+            </ul>
+
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-zinc-800 bg-zinc-950/50 text-[11px] uppercase tracking-wider text-zinc-400">
+                    <th className="px-5 py-3 font-medium">Elemento</th>
+                    <th className="px-5 py-3 font-medium">Atual</th>
+                    <th className="px-5 py-3 font-medium">Sugerido</th>
+                    <th className="px-5 py-3 font-medium">Motivo</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800/80 text-sm">
+                  {uxAudit.microcopy_suggestions.map((item, idx) => {
+                    const targetSectionIdx = resolveMicrocopySectionIndex(
+                      item,
+                      wireframeBlocks
+                    );
+                    return (
+                      <tr
+                        key={`${item.element}-${idx}`}
+                        className="hover:bg-zinc-900/80 transition-colors align-top"
+                      >
+                        <td className="px-5 py-4 font-medium text-zinc-200 whitespace-nowrap">
+                          <div className="flex flex-col items-start gap-2">
+                            <span className="inline-flex items-center gap-1.5 rounded-md bg-zinc-800 px-2.5 py-1 text-xs">
+                              <Sparkles className="h-3 w-3 text-indigo-400" />
+                              {item.element}
+                            </span>
+                            {targetSectionIdx !== null && onFocusWireframeSection && (
+                              <FocusSectionButton
+                                onClick={() => onFocusWireframeSection(targetSectionIdx)}
+                              />
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-5 py-4 text-zinc-400 max-w-[240px]">
+                          <span className="line-through decoration-rose-500/60">
+                            “{item.current}”
                           </span>
-                          {targetSectionIdx !== null && onFocusWireframeSection && (
-                            <button
-                              type="button"
-                              onClick={() => onFocusWireframeSection(targetSectionIdx)}
-                              className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-300 transition hover:bg-indigo-500/20 hover:text-indigo-200 cursor-pointer"
-                            >
-                              <LocateFixed className="h-3 w-3" />
-                              Ver na página
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-5 py-4 text-zinc-400 max-w-[240px]">
-                        <span className="line-through decoration-rose-500/60">
-                          “{item.current}”
-                        </span>
-                      </td>
-                      <td className="px-5 py-4 text-emerald-300 font-medium max-w-[260px]">
-                        <span className="inline-flex items-start gap-1.5">
-                          <ArrowRight className="mt-1 h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                          <span>“{item.suggested}”</span>
-                        </span>
-                      </td>
-                      <td className="px-5 py-4 text-xs leading-relaxed text-zinc-300 max-w-[300px]">
-                        {item.reason}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        </td>
+                        <td className="px-5 py-4 text-emerald-300 font-medium max-w-[260px]">
+                          <span className="inline-flex items-start gap-1.5">
+                            <ArrowRight className="mt-1 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                            <span>“{item.suggested}”</span>
+                          </span>
+                        </td>
+                        <td className="px-5 py-4 text-xs leading-relaxed text-zinc-300 max-w-[300px]">
+                          {item.reason}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         ) : (
           <p className="p-6 text-sm text-zinc-400">
             Nenhuma sugestão de microcopy foi retornada para esta página.

@@ -35,7 +35,7 @@ import {
   type AnalysisMode,
   type AnalysisStage,
 } from "@/components/UrlInputBar";
-import { HistoryDrawer } from "@/components/HistoryDrawer";
+import { HistoryDrawer, type UndoNotice } from "@/components/HistoryDrawer";
 import { CompareView } from "@/components/CompareView";
 import { VisualDnaTab } from "@/components/tabs/VisualDnaTab";
 import { WireframeTab } from "@/components/tabs/WireframeTab";
@@ -66,6 +66,8 @@ const TABS: { id: TabId; label: string; icon: typeof Palette }[] = [
   { id: "wireframe", label: "Wireframe", icon: LayoutTemplate },
   { id: "ux_audit", label: "Auditoria UX", icon: Activity },
 ];
+
+const UNDO_NOTICE_MS = 8_000;
 
 function buildSingleAnalysisMarkdown(
   screenshotData: ScreenshotPayload,
@@ -199,6 +201,27 @@ export default function HomePage() {
   const savedEntryRef = useRef<{ id: string; createdAt: string } | null>(null);
   const pendingPartialRef = useRef<AnalysisResult | null>(null);
   const hasFinalEventRef = useRef(false);
+
+  // Incrementa a cada resultado pronto, para rolar até as abas depois da renderização
+  const [resultsReadyCount, setResultsReadyCount] = useState(0);
+  const tabsRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (resultsReadyCount === 0) return;
+    const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    tabsRef.current?.scrollIntoView({
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+      block: "start",
+    });
+  }, [resultsReadyCount]);
+
+  const [undoNotice, setUndoNotice] = useState<UndoNotice | null>(null);
+
+  useEffect(() => {
+    if (!undoNotice) return;
+    const timer = setTimeout(() => setUndoNotice(null), UNDO_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [undoNotice]);
 
   const refreshHistory = useCallback(async () => {
     const items = await listAnalyses();
@@ -339,6 +362,7 @@ export default function HomePage() {
           : "Análise completa! Explore as 4 abas abaixo."
       );
 
+      setResultsReadyCount((n) => n + 1);
       saveCurrentRun(data);
     } else if (eventName === "error") {
       const data = payload as { message?: string };
@@ -512,6 +536,7 @@ export default function HomePage() {
         setAiResult(data);
         setModelUsed(used ?? null);
         setStage("complete");
+        setResultsReadyCount((n) => n + 1);
         setStatusMessage(
           used
             ? `Análise visual do print concluída (${used})! Explore as 4 abas abaixo.`
@@ -579,16 +604,28 @@ export default function HomePage() {
     setActiveTab("redesign");
     setStage("complete");
     setStatusMessage("Análise carregada do histórico local.");
+    setResultsReadyCount((n) => n + 1);
     setIsHistoryOpen(false);
   }, []);
 
   const handleDeleteSavedAnalysis = useCallback(
     async (id: string) => {
+      const item = history.find((h) => h.id === id);
       await deleteAnalysis(id);
       setSelectedCompareIds((prev) => prev.filter((item) => item !== id));
       setComparePair((prev) =>
         prev && (prev[0].id === id || prev[1].id === id) ? null : prev
       );
+      await refreshHistory();
+      if (item) setUndoNotice({ item, hasFailed: false });
+    },
+    [history, refreshHistory]
+  );
+
+  const handleUndoDelete = useCallback(
+    async (item: SavedAnalysis) => {
+      const restored = await saveAnalysis(item);
+      setUndoNotice(restored ? null : { item, hasFailed: true });
       await refreshHistory();
     },
     [refreshHistory]
@@ -596,6 +633,7 @@ export default function HomePage() {
 
   const handleClearAllHistory = useCallback(async () => {
     await clearHistory();
+    setUndoNotice(null);
     setSelectedCompareIds([]);
     setComparePair(null);
     await refreshHistory();
@@ -911,9 +949,10 @@ export default function HomePage() {
 
             {/* Barra de 4 abas */}
             <div
+              ref={tabsRef}
               role="tablist"
               aria-label="Resultados da análise"
-              className="grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-1.5"
+              className="scroll-mt-20 grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-1.5"
             >
               {TABS.map((tab) => {
                 const Icon = tab.icon;
@@ -1009,6 +1048,8 @@ export default function HomePage() {
         onToggleCompareId={handleToggleCompareId}
         onOpenAnalysis={handleOpenSavedAnalysis}
         onDeleteAnalysis={handleDeleteSavedAnalysis}
+        undoNotice={undoNotice}
+        onUndoDelete={handleUndoDelete}
         onClearHistory={() => {
           void handleClearAllHistory();
         }}

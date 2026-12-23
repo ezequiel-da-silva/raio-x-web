@@ -9,6 +9,7 @@ import {
   Columns2,
   History,
   Check,
+  Undo2,
 } from "lucide-react";
 import {
   isPartialAnalysis,
@@ -16,6 +17,12 @@ import {
   type SavedAnalysisMode,
 } from "@/lib/storage/history";
 import type { AnalysisResult } from "@/lib/ai/schema";
+
+export interface UndoNotice {
+  item: SavedAnalysis;
+  /** true quando a tentativa de desfazer não conseguiu regravar o item. */
+  hasFailed: boolean;
+}
 
 interface HistoryDrawerProps {
   isOpen: boolean;
@@ -25,6 +32,8 @@ interface HistoryDrawerProps {
   onToggleCompareId: (id: string) => void;
   onOpenAnalysis: (analysis: SavedAnalysis) => void;
   onDeleteAnalysis: (id: string) => void;
+  undoNotice: UndoNotice | null;
+  onUndoDelete: (item: SavedAnalysis) => void;
   onClearHistory: () => void;
   onStartCompare: () => void;
 }
@@ -72,6 +81,54 @@ function formatDatePtBr(iso: string): string {
   }
 }
 
+/** O estado vive aqui para que fechar o Histórico cancele a confirmação. */
+function ClearHistoryControl({ count, onConfirm }: { count: number; onConfirm: () => void }) {
+  const [isConfirming, setIsConfirming] = useState(false);
+
+  if (!isConfirming) {
+    return (
+      <button
+        type="button"
+        onClick={() => setIsConfirming(true)}
+        className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-800 py-2 text-[11px] font-medium text-zinc-400 transition hover:border-rose-500/40 hover:bg-rose-950/30 hover:text-rose-300 cursor-pointer"
+      >
+        <Trash2 className="h-3.5 w-3.5" />
+        Limpar todo o histórico
+      </button>
+    );
+  }
+
+  return (
+    <div
+      role="group"
+      aria-label="Confirmar limpeza do histórico"
+      className="space-y-2.5 rounded-xl border border-rose-500/30 bg-rose-950/25 p-3"
+    >
+      <p className="text-xs leading-relaxed text-rose-100">
+        Apagar {count} {count === 1 ? "análise" : "análises"} e os Blueprints salvos? Não dá para
+        desfazer.
+      </p>
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          autoFocus
+          onClick={() => setIsConfirming(false)}
+          className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 cursor-pointer"
+        >
+          Cancelar
+        </button>
+        <button
+          type="button"
+          onClick={onConfirm}
+          className="rounded-lg border border-rose-500/50 bg-rose-500/20 px-3 py-2 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/30 cursor-pointer"
+        >
+          Apagar tudo
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function HistoryDrawer({
   isOpen,
   onClose,
@@ -80,6 +137,8 @@ export function HistoryDrawer({
   onToggleCompareId,
   onOpenAnalysis,
   onDeleteAnalysis,
+  undoNotice,
+  onUndoDelete,
   onClearHistory,
   onStartCompare,
 }: HistoryDrawerProps) {
@@ -316,6 +375,27 @@ export function HistoryDrawer({
           )}
         </div>
 
+        {/* Aviso de exclusão, sempre montado para ser anunciado por leitores de tela */}
+        <div role="status">
+          {undoNotice && (
+            <div className="mx-4 mb-3 flex items-center justify-between gap-3 rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2.5">
+              <p className="min-w-0 text-xs text-zinc-200">
+                {undoNotice.hasFailed
+                  ? "Não foi possível restaurar a análise."
+                  : "Análise excluída."}
+              </p>
+              <button
+                type="button"
+                onClick={() => onUndoDelete(undoNotice.item)}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/25 cursor-pointer"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                {undoNotice.hasFailed ? "Tentar de novo" : "Desfazer"}
+              </button>
+            </div>
+          )}
+        </div>
+
         {/* Footer */}
         <div className="border-t border-zinc-800 bg-zinc-950/95 p-4 space-y-2.5">
           <button
@@ -331,14 +411,7 @@ export function HistoryDrawer({
           </button>
 
           {analyses.length > 0 && (
-            <button
-              type="button"
-              onClick={onClearHistory}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-800 py-2 text-[11px] font-medium text-zinc-400 transition hover:border-rose-500/40 hover:bg-rose-950/30 hover:text-rose-300 cursor-pointer"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              Limpar todo o histórico
-            </button>
+            <ClearHistoryControl count={analyses.length} onConfirm={onClearHistory} />
           )}
         </div>
       </aside>
