@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   X,
   Search,
@@ -27,6 +27,8 @@ export interface UndoNotice {
 interface HistoryDrawerProps {
   isOpen: boolean;
   onClose: () => void;
+  /** Recebe o foco quando o Histórico fecha. */
+  returnFocusRef: RefObject<HTMLElement | null>;
   analyses: SavedAnalysis[];
   selectedCompareIds: string[];
   onToggleCompareId: (id: string) => void;
@@ -83,13 +85,15 @@ function formatDatePtBr(iso: string): string {
 
 /** O estado vive aqui para que fechar o Histórico cancele a confirmação. */
 function ClearHistoryControl({ count, onConfirm }: { count: number; onConfirm: () => void }) {
-  const [isConfirming, setIsConfirming] = useState(false);
+  const [step, setStep] = useState<"idle" | "confirming" | "cancelled">("idle");
 
-  if (!isConfirming) {
+  if (step !== "confirming") {
     return (
       <button
         type="button"
-        onClick={() => setIsConfirming(true)}
+        // Ao cancelar, o foco volta para cá em vez de sair do painel
+        autoFocus={step === "cancelled"}
+        onClick={() => setStep("confirming")}
         className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-800 py-2 text-[11px] font-medium text-zinc-400 transition hover:border-rose-500/40 hover:bg-rose-950/30 hover:text-rose-300 cursor-pointer"
       >
         <Trash2 className="h-3.5 w-3.5" />
@@ -112,7 +116,7 @@ function ClearHistoryControl({ count, onConfirm }: { count: number; onConfirm: (
         <button
           type="button"
           autoFocus
-          onClick={() => setIsConfirming(false)}
+          onClick={() => setStep("cancelled")}
           className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 cursor-pointer"
         >
           Cancelar
@@ -132,6 +136,7 @@ function ClearHistoryControl({ count, onConfirm }: { count: number; onConfirm: (
 export function HistoryDrawer({
   isOpen,
   onClose,
+  returnFocusRef,
   analyses,
   selectedCompareIds,
   onToggleCompareId,
@@ -145,10 +150,49 @@ export function HistoryDrawer({
   const [query, setQuery] = useState("");
   const [pageTypeFilter, setPageTypeFilter] = useState<PageTypeFilter>("all");
 
+  const panelRef = useRef<HTMLElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const undoButtonRef = useRef<HTMLButtonElement>(null);
+
+  // O botão clicado (lixeira ou "Desfazer") deixa de existir: mantém o foco dentro do painel
+  useEffect(() => {
+    if (!isOpen) return;
+    if (undoNotice) {
+      undoButtonRef.current?.focus();
+    } else if (!panelRef.current?.contains(document.activeElement)) {
+      closeButtonRef.current?.focus();
+    }
+  }, [isOpen, undoNotice]);
+
+  // Depois do efeito acima, para que abrir o Histórico sempre comece pelo botão fechar.
+  // O campo de busca abriria o teclado do celular sobre a lista.
+  useEffect(() => {
+    if (!isOpen) return;
+    const returnTarget = returnFocusRef.current;
+    closeButtonRef.current?.focus();
+    return () => returnTarget?.focus({ preventScroll: true });
+  }, [isOpen, returnFocusRef]);
+
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
+      if (e.key !== "Tab" || !panelRef.current) return;
+
+      const focusable = panelRef.current.querySelectorAll<HTMLElement>(
+        "button:not(:disabled), input:not(:disabled)"
+      );
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      const isOutside = !panelRef.current.contains(active);
+      if (e.shiftKey && (active === first || isOutside)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (active === last || isOutside)) {
+        e.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
@@ -185,6 +229,7 @@ export function HistoryDrawer({
 
       {/* Drawer */}
       <aside
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label="Histórico de análises"
@@ -207,6 +252,7 @@ export function HistoryDrawer({
           </div>
 
           <button
+            ref={closeButtonRef}
             type="button"
             onClick={onClose}
             aria-label="Fechar histórico"
@@ -224,6 +270,7 @@ export function HistoryDrawer({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              aria-label="Buscar no histórico"
               placeholder="Buscar por URL, título ou nicho..."
               className="w-full bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
             />
@@ -364,6 +411,7 @@ export function HistoryDrawer({
                       type="button"
                       onClick={() => onDeleteAnalysis(item.id)}
                       title="Excluir análise"
+                      aria-label={`Excluir análise: ${item.title || item.url}`}
                       className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-rose-950/50 hover:text-rose-400 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -375,24 +423,34 @@ export function HistoryDrawer({
           )}
         </div>
 
-        {/* Aviso de exclusão, sempre montado para ser anunciado por leitores de tela */}
-        <div role="status">
-          {undoNotice && (
-            <div className="mx-4 mb-3 flex items-center justify-between gap-3 rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2.5">
-              <p className="min-w-0 text-xs text-zinc-200">
+        {/* Aviso de exclusão. A região aria-live fica sempre montada e só com o texto */}
+        <div
+          className={
+            undoNotice
+              ? "mx-4 mb-3 flex items-center justify-between gap-3 rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2.5"
+              : undefined
+          }
+        >
+          <p aria-live="polite" className="min-w-0 text-xs text-zinc-200">
+            {undoNotice && (
+              // A key recria o texto, para anunciar também exclusões seguidas
+              <span key={undoNotice.item.id}>
                 {undoNotice.hasFailed
                   ? "Não foi possível restaurar a análise."
                   : "Análise excluída."}
-              </p>
-              <button
-                type="button"
-                onClick={() => onUndoDelete(undoNotice.item)}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/25 cursor-pointer"
-              >
-                <Undo2 className="h-3.5 w-3.5" />
-                {undoNotice.hasFailed ? "Tentar de novo" : "Desfazer"}
-              </button>
-            </div>
+              </span>
+            )}
+          </p>
+          {undoNotice && (
+            <button
+              ref={undoButtonRef}
+              type="button"
+              onClick={() => onUndoDelete(undoNotice.item)}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/25 cursor-pointer"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+              {undoNotice.hasFailed ? "Tentar de novo" : "Desfazer"}
+            </button>
           )}
         </div>
 
@@ -411,7 +469,13 @@ export function HistoryDrawer({
           </button>
 
           {analyses.length > 0 && (
-            <ClearHistoryControl count={analyses.length} onConfirm={onClearHistory} />
+            <ClearHistoryControl
+              count={analyses.length}
+              onConfirm={() => {
+                closeButtonRef.current?.focus();
+                onClearHistory();
+              }}
+            />
           )}
         </div>
       </aside>

@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type KeyboardEvent,
+} from "react";
 import {
   ScanSearch,
   Palette,
@@ -186,6 +193,7 @@ export default function HomePage() {
   // Fase 2: Histórico local (IndexedDB) + Modo Comparação
   const [history, setHistory] = useState<SavedAnalysis[]>([]);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const historyButtonRef = useRef<HTMLButtonElement | null>(null);
   const [selectedCompareIds, setSelectedCompareIds] = useState<string[]>([]);
   const [comparePair, setComparePair] = useState<[SavedAnalysis, SavedAnalysis] | null>(
     null
@@ -226,6 +234,21 @@ export default function HomePage() {
     }
     setActiveTab(id);
   }, []);
+
+  const handleTabKeyDown = (e: KeyboardEvent, index: number) => {
+    const nextIndex = {
+      ArrowLeft: (index - 1 + TABS.length) % TABS.length,
+      ArrowRight: (index + 1) % TABS.length,
+      Home: 0,
+      End: TABS.length - 1,
+    }[e.key];
+    if (nextIndex === undefined) return;
+
+    e.preventDefault();
+    const nextId = TABS[nextIndex].id;
+    selectTab(nextId);
+    document.getElementById(`tab-${nextId}`)?.focus({ preventScroll: true });
+  };
 
   const [undoNotice, setUndoNotice] = useState<UndoNotice | null>(null);
 
@@ -687,6 +710,11 @@ export default function HomePage() {
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col">
+      {/* Sempre montada: o painel de progresso some ao concluir e não anunciaria o resultado */}
+      <p className="sr-only" aria-live="polite">
+        {statusMessage}
+      </p>
+
       {/* Header */}
       <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-zinc-950/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 sm:px-6 py-3.5">
@@ -709,6 +737,7 @@ export default function HomePage() {
               Playwright · {modelUsed || "Gemini 3.5 Flash Lite"} · SSE
             </span>
             <button
+              ref={historyButtonRef}
               type="button"
               onClick={() => setIsHistoryOpen(true)}
               className="inline-flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 transition hover:border-zinc-700 hover:bg-zinc-800 hover:text-white cursor-pointer"
@@ -967,7 +996,7 @@ export default function HomePage() {
                 aria-label="Resultados da análise"
                 className="sticky top-[4.5rem] z-[35] grid grid-cols-4 gap-1 sm:gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/95 p-1.5 backdrop-blur-md"
               >
-                {TABS.map((tab) => {
+                {TABS.map((tab, index) => {
                   const Icon = tab.icon;
                   const isActive = activeTab === tab.id;
                   const tabLabel =
@@ -977,11 +1006,15 @@ export default function HomePage() {
                   return (
                     <button
                       key={tab.id}
+                      id={`tab-${tab.id}`}
                       role="tab"
                       type="button"
                       aria-selected={isActive}
                       aria-label={tabLabel}
+                      aria-controls="results-panel"
+                      tabIndex={isActive ? 0 : -1}
                       onClick={() => selectTab(tab.id)}
+                      onKeyDown={(e) => handleTabKeyDown(e, index)}
                       className={`flex min-w-0 flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 rounded-xl px-1 sm:px-2 lg:px-3.5 py-1.5 sm:py-2.5 text-xs sm:text-sm font-medium transition-all cursor-pointer ${
                         isActive
                           ? "bg-indigo-500 text-white shadow-sm shadow-indigo-500/30"
@@ -997,7 +1030,7 @@ export default function HomePage() {
               </div>
 
               {/* Conteúdo da aba ativa */}
-              <div role="tabpanel">
+              <div id="results-panel" role="tabpanel" aria-labelledby={`tab-${activeTab}`}>
                 {activeTab === "visual_dna" && (
                   <VisualDnaTab
                     visualDna={aiResult?.visual_dna}
@@ -1059,6 +1092,7 @@ export default function HomePage() {
       <HistoryDrawer
         isOpen={isHistoryOpen}
         onClose={() => setIsHistoryOpen(false)}
+        returnFocusRef={historyButtonRef}
         analyses={history}
         selectedCompareIds={selectedCompareIds}
         onToggleCompareId={handleToggleCompareId}
