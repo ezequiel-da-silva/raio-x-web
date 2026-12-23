@@ -16,7 +16,11 @@ import {
 } from "lucide-react";
 import type { AnalysisResult } from "@/lib/ai/schema";
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
-import type { CaptureInfo, PageAssets } from "@/lib/scraper/browser";
+import type {
+  AccessibilityReport,
+  CaptureInfo,
+  PageAssets,
+} from "@/lib/scraper/browser";
 import {
   clearHistory,
   deleteAnalysis,
@@ -44,6 +48,7 @@ interface ScreenshotPayload {
   mobileScreenshot?: string;
   assets?: PageAssets;
   captureInfo?: CaptureInfo;
+  accessibility?: AccessibilityReport;
   mimeType?: string;
   title: string;
   finalUrl: string;
@@ -292,6 +297,7 @@ export default function HomePage() {
           mobileScreenshot: shot.mobileScreenshot,
           assets: shot.assets,
           captureInfo: shot.captureInfo,
+          accessibility: shot.accessibility,
           deterministic: latestDeterministicRef.current ?? undefined,
           result: data,
         }).then(() => refreshHistory());
@@ -509,6 +515,7 @@ export default function HomePage() {
       mobileScreenshot: saved.mobileScreenshot,
       assets: saved.assets,
       captureInfo: saved.captureInfo,
+      accessibility: saved.accessibility,
       title: saved.title,
       finalUrl: saved.url,
     });
@@ -883,6 +890,7 @@ export default function HomePage() {
               {activeTab === "ux_audit" && (
                 <UxAuditTab
                   uxAudit={aiResult?.ux_audit}
+                  accessibility={screenshotData?.accessibility}
                   wireframeBlocks={aiResult?.wireframe_blocks}
                   onFocusWireframeSection={handleFocusWireframeSection}
                   isAiLoading={isLoading}

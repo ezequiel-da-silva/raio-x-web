@@ -4,6 +4,8 @@ import {
   sanitizeDomInPage,
   type CleanupStats,
 } from "./cleaner";
+import { collectAccessibilityData } from "./accessibility";
+import { buildAccessibilityReport } from "@/lib/analyzer/accessibility";
 
 export interface ElementBoundingBox {
   x: number;
@@ -61,6 +63,36 @@ export interface CaptureInfo {
   totalHeight: number;
 }
 
+export type AccessibilityRule =
+  | "contrast"
+  | "image_alt"
+  | "accessible_name"
+  | "headings"
+  | "target_size";
+
+export interface AccessibilityIssue {
+  id: string;
+  rule: AccessibilityRule;
+  severity: "critical" | "warning";
+  element: string;
+  message: string;
+  /** Quantos elementos têm este mesmo problema. */
+  occurrences?: number;
+  /** Índice em `PageAssets.sections`, não no wireframe da IA. */
+  section_index?: number;
+  suggested_css?: string;
+}
+
+export interface AccessibilityReport {
+  score: number;
+  total_issues: number;
+  critical_count: number;
+  warning_count: number;
+  issues: AccessibilityIssue[];
+  /** Textos cujo fundo não é uma cor sólida verificável. */
+  contrast_skipped?: number;
+}
+
 export interface ScrapeWarning {
   code: "BOT_OR_LOGIN_WALL";
   message: string;
@@ -76,6 +108,7 @@ export interface ScrapeResult {
   mobileScreenshotBase64?: string;
   assets?: PageAssets;
   captureInfo?: CaptureInfo;
+  accessibility?: AccessibilityReport;
   domTree: DomNodeSummary[];
   /** Fundo computado de <body>/<html> (transparente equivale ao branco padrão do navegador). */
   pageBackground?: string;
@@ -1014,6 +1047,21 @@ export async function scrapePage(
       { targetCaptureHeight: captureHeight }
     );
 
+    // 3a-2. Auditoria WCAG determinística no layout Desktop; uma falha aqui não interrompe a análise
+    let accessibility: AccessibilityReport | undefined;
+    try {
+      const rawAccessibility = await page.evaluate(collectAccessibilityData, {
+        captureHeight,
+      });
+      accessibility = buildAccessibilityReport(
+        rawAccessibility,
+        assets.sections,
+        captureHeight
+      );
+    } catch (err) {
+      console.warn("[Scraper] Auditoria de acessibilidade ignorada:", err);
+    }
+
     // 3b. No modo "full", captura screenshot Mobile real (390×844, altura até 3000px) para o comparador Mobile
     if (mode === "full") {
       try {
@@ -1065,6 +1113,7 @@ export async function scrapePage(
       mobileScreenshotBase64,
       assets,
       captureInfo,
+      accessibility,
       domTree,
       pageBackground,
       loadedFonts,

@@ -13,9 +13,12 @@ import type {
   MicrocopySuggestion,
   WireframeBlock,
 } from "@/lib/ai/schema";
+import type { AccessibilityReport } from "@/lib/scraper/browser";
+import { AccessibilityAudit } from "@/components/AccessibilityAudit";
 
 interface UxAuditTabProps {
   uxAudit?: AnalysisResult["ux_audit"];
+  accessibility?: AccessibilityReport;
   wireframeBlocks?: WireframeBlock[];
   onFocusWireframeSection?: (index: number) => void;
   isAiLoading?: boolean;
@@ -83,24 +86,37 @@ function getScoreStyle(score: number) {
 
 export function UxAuditTab({
   uxAudit,
+  accessibility,
   wireframeBlocks,
   onFocusWireframeSection,
   isAiLoading,
 }: UxAuditTabProps) {
+  const accessibilityAudit = (
+    <AccessibilityAudit
+      report={accessibility}
+      wireframeBlocks={wireframeBlocks}
+      onFocusWireframeSection={onFocusWireframeSection}
+    />
+  );
+
   if (!uxAudit) {
     return (
-      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-4 animate-tab-enter">
-        <div className="flex items-center gap-2 text-sm text-zinc-400">
-          <Activity className="h-4 w-4 text-indigo-400" />
-          {isAiLoading
-            ? "Auditando hierarquia visual, contraste e clareza da interface..."
-            : "A auditoria de UX aparecerá aqui após a análise."}
+      <div className="space-y-6 animate-tab-enter">
+        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-4">
+          <div className="flex items-center gap-2 text-sm text-zinc-400">
+            <Activity className="h-4 w-4 text-indigo-400" />
+            {isAiLoading
+              ? "Auditando hierarquia visual, contraste e clareza da interface..."
+              : "A auditoria de UX aparecerá aqui após a análise."}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="h-28 animate-pulse rounded-xl bg-zinc-800/60" />
+            <div className="h-28 animate-pulse rounded-xl bg-zinc-800/60" />
+            <div className="h-28 animate-pulse rounded-xl bg-zinc-800/60" />
+          </div>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="h-28 animate-pulse rounded-xl bg-zinc-800/60" />
-          <div className="h-28 animate-pulse rounded-xl bg-zinc-800/60" />
-          <div className="h-28 animate-pulse rounded-xl bg-zinc-800/60" />
-        </div>
+        {/* Não depende da IA: aparece durante o carregamento e também se ela falhar */}
+        {accessibility && accessibilityAudit}
       </div>
     );
   }
@@ -307,6 +323,8 @@ export function UxAuditTab({
           </p>
         )}
       </div>
+
+      {accessibilityAudit}
     </div>
   );
 }

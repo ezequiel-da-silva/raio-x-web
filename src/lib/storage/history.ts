@@ -1,6 +1,10 @@
 import type { AnalysisResult, ConsolidatedBlueprint } from "@/lib/ai/schema";
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
-import type { CaptureInfo, PageAssets } from "@/lib/scraper/browser";
+import type {
+  AccessibilityReport,
+  CaptureInfo,
+  PageAssets,
+} from "@/lib/scraper/browser";
 
 export type SavedAnalysisMode = "fold" | "full" | "upload";
 
@@ -16,6 +20,7 @@ export interface SavedAnalysis {
   mobileScreenshot?: string;
   assets?: PageAssets;
   captureInfo?: CaptureInfo;
+  accessibility?: AccessibilityReport;
   deterministic?: DeterministicAnalysis;
   result: AnalysisResult;
 }

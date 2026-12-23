@@ -372,7 +372,8 @@ export function WireframeTab({
   const screenshotScrollRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<Array<HTMLLIElement | null>>([]);
 
-  const activeBlockIndex = hoveredIndex ?? lockedIndex;
+  // Seção travada prevalece: após "Ver na página" o cursor pode parar sobre outro card
+  const activeBlockIndex = lockedIndex ?? hoveredIndex;
 
   useEffect(() => {
     if (lockedIndex === null) return;
@@ -457,7 +458,7 @@ export function WireframeTab({
 
   const handleCardEnter = (index: number) => {
     setHoveredIndex(index);
-    scrollScreenshotToBand(index);
+    if (lockedIndex === null) scrollScreenshotToBand(index);
   };
 
   const handleCardLeave = () => {
