@@ -25,6 +25,11 @@ export interface SavedAnalysis {
   result: AnalysisResult;
 }
 
+/** Análise em que só o HTML do Redesign ficou pendente. */
+export function isPartialAnalysis(result: Pick<AnalysisResult, "redesign_hero">): boolean {
+  return !result.redesign_hero.html_tailwind.trim();
+}
+
 export type SaveAnalysisInput = Omit<SavedAnalysis, "id" | "createdAt"> & {
   id?: string;
   createdAt?: string;
@@ -49,7 +54,7 @@ function isIndexedDbAvailable(): boolean {
   return typeof window !== "undefined" && typeof window.indexedDB !== "undefined";
 }
 
-function generateId(): string {
+export function generateId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
   }

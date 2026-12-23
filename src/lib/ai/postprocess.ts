@@ -1,6 +1,6 @@
 import type { AnalysisResult, WireframeBlock } from "@/lib/ai/schema";
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
-import type { ExtractedSection } from "@/lib/scraper/browser";
+import type { AccessibilityReport, ExtractedSection } from "@/lib/scraper/browser";
 import {
   colorDistance,
   getColorSaturation,
@@ -489,6 +489,127 @@ export function removeEmptyActions<
     ux_audit: {
       ...result.ux_audit,
       quick_wins: result.ux_audit.quick_wins.filter(isActionable),
+      score_details: details && {
+        hierarchy: clean(details.hierarchy),
+        contrast: clean(details.contrast),
+        clarity: clean(details.clarity),
+      },
+    },
+  };
+}
+
+const AA_RATIO = 4.5;
+const AA_LARGE_RATIO = 3;
+const HEX = "#(?:[0-9a-f]{6}|[0-9a-f]{3})(?![0-9a-f])";
+
+// Os padrões abaixo rodam sobre o texto em minúsculas e sem acentos
+const MORE_CONTRAST_PATTERNS = [
+  /(aument|elev|melhor|reforc|ajust|adicion|ampli|intensific|garant|corrig)\w*\b.{0,30}\bcontraste\b/,
+  /\bcontraste\b.{0,20}\b(mais|maior|forte|insuficiente|baixo)\b/,
+  /\bmaior contraste\b/,
+  /\bescure(c|ca)\w*/,
+  /\bmais escur[oa]s?\b/,
+];
+const LEGIBILITY_PATTERN = /\b(contraste|legib\w*|leitura|wcag|aaa?)\b/;
+const NON_COLOR_CONTRAST_PATTERN =
+  /\bcontraste (tipografico|hierarquico|de (tamanho|peso|escala))|(reduz|diminu|suaviz)\w* (o )?contraste/;
+const TEXT_TARGET_PATTERN =
+  /text|titulo|rotulo|legenda|label|paragrafo|\blinks?\b|descric|cop(y|ies)\b|cinza|tipograf|\bfontes?\b/;
+// Fundos que as medições não cobrem
+const UNMEASURED_BACKGROUND_PATTERN =
+  /imagem|imagens|\bfotos?\b|video|gradiente|transparen|translucid|opacidade|overlay|(fundo|secao|card|bloco|faixa|area)s? (mais )?(escur|colorid)/;
+// Ajustes que continuam úteis mesmo que a parte sobre contraste esteja errada
+const OTHER_CHANGE_PATTERN = /padding|espacament|margem|\btamanho\b/;
+
+function isContradictedContrastAction(
+  action: string,
+  deterministic: DeterministicAnalysis,
+  accessibility?: AccessibilityReport
+): boolean {
+  const text = action.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (NON_COLOR_CONTRAST_PATTERN.test(text)) return false;
+
+  const hexes = text.match(new RegExp(HEX, "g")) ?? [];
+  const asksForContrast =
+    MORE_CONTRAST_PATTERNS.some((pattern) => pattern.test(text)) ||
+    (hexes.length > 0 && LEGIBILITY_PATTERN.test(text));
+  if (!asksForContrast) return false;
+
+  const contrastFailures = (accessibility?.issues ?? []).filter((i) => i.rule === "contrast");
+
+  if (hexes.length === 0) {
+    const measured = measureTextContrasts(deterministic);
+    return (
+      TEXT_TARGET_PATTERN.test(text) &&
+      !UNMEASURED_BACKGROUND_PATTERN.test(text) &&
+      !OTHER_CHANGE_PATTERN.test(text) &&
+      accessibility !== undefined &&
+      contrastFailures.length === 0 &&
+      measured.length > 0 &&
+      // Cor viva de destaque costuma ser texto grande (AA em 3:1), e a auditoria não achou falha
+      measured.every(
+        (pair) =>
+          pair.ratio >= AA_RATIO ||
+          (pair.ratio >= AA_LARGE_RATIO && getColorSaturation(pair.text) >= 0.6)
+      )
+    );
+  }
+
+  const citedBackground =
+    text.match(new RegExp(`\\b(?:sobre|fundo|contra)\\b[^#]{0,25}(${HEX})`))?.[1] ??
+    text.match(new RegExp(`${HEX}\\W{0,3}(?:/|vs\\.?|em|no)\\W{0,3}(${HEX})`))?.[1] ??
+    (/\b(sobre|fundo) (o )?(fundo )?branco\b/.test(text) ? "#ffffff" : undefined) ??
+    (/\b(sobre|fundo) (o )?(fundo )?preto\b/.test(text) ? "#000000" : undefined);
+  // Em "trocar #AAA por #111", o que importa é a cor atual, não a sugerida
+  const replacements = Array.from(
+    text.matchAll(new RegExp(`(?:\\b(?:por|para)\\b|->|→)[^#]{0,25}(${HEX})`, "g")),
+    (match) => match[1]
+  );
+  const foregrounds = hexes.filter(
+    (hex) => hex !== citedBackground && !replacements.includes(hex)
+  );
+  if (foregrounds.length === 0) return false;
+
+  if (!citedBackground) {
+    const hasMeasuredFailure = foregrounds.some((hex) =>
+      contrastFailures.some((i) => i.message.toUpperCase().includes(hex.toUpperCase()))
+    );
+    if (hasMeasuredFailure || UNMEASURED_BACKGROUND_PATTERN.test(text)) return false;
+  }
+
+  const background = normalizeHex(citedBackground ?? deterministic.surfaceColor ?? "");
+  if (!background) return false;
+  return foregrounds.every((hex) => {
+    const foreground = normalizeHex(hex);
+    return foreground !== null && getContrastRatio(foreground, background) >= AA_RATIO;
+  });
+}
+
+/** Remove pedidos de mais contraste para textos que a medição mostra passar em AA. */
+export function removeContradictedContrast<
+  T extends Pick<AnalysisResult, "visual_dna" | "ux_audit">,
+>(
+  result: T,
+  deterministic: DeterministicAnalysis,
+  accessibility?: AccessibilityReport
+): T {
+  const isValid = (action: string) =>
+    !isContradictedContrastAction(action, deterministic, accessibility);
+  const details = result.ux_audit.score_details;
+  const clean = (detail: { reason: string; action?: string }) => ({
+    reason: detail.reason,
+    action: detail.action && isValid(detail.action) ? detail.action : undefined,
+  });
+
+  return {
+    ...result,
+    visual_dna: {
+      ...result.visual_dna,
+      improvement_actions: result.visual_dna.improvement_actions?.filter(isValid),
+    },
+    ux_audit: {
+      ...result.ux_audit,
+      quick_wins: result.ux_audit.quick_wins.filter(isValid),
       score_details: details && {
         hierarchy: clean(details.hierarchy),
         contrast: clean(details.contrast),

@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { generateConsolidatedBlueprintWithGemini } from "@/lib/ai/client";
+import {
+  generateConsolidatedBlueprintWithGemini,
+  REQUEST_BUDGET_MS,
+} from "@/lib/ai/client";
 import { AnalysisResultSchema } from "@/lib/ai/schema";
 
 // Geração do Blueprint via Gemini pode ultrapassar o timeout padrão serverless
@@ -94,6 +97,7 @@ export async function POST(request: Request): Promise<Response> {
     const { result, modelUsed } = await generateConsolidatedBlueprintWithGemini({
       analysisA: parsed.data.analysisA,
       analysisB: parsed.data.analysisB,
+      deadlineAt: startedAt + REQUEST_BUDGET_MS,
     });
 
     console.log(

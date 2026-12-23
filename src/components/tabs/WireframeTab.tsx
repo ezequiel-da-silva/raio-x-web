@@ -115,12 +115,15 @@ function resolveBlockBands(
   const lastAssigned = assigned.reduce((last, s, i) => (s ? i : last), -1);
   const hasCapturedFooter = sections.some((s) => s.tag === "footer");
 
-  const isOutside = blocks.map(
-    (block, i) =>
-      isPartialCapture &&
-      ((isFooterBlock(block) && !hasCapturedFooter) ||
-        (lastAssigned >= 0 && i > lastAssigned))
-  );
+  const isOutside = blocks.map((block, i) => {
+    if (!isPartialCapture) return false;
+    const isUncapturedFooter = isFooterBlock(block) && !hasCapturedFooter;
+    const section = assigned[i];
+    // Com seção própria, o bloco está na captura mesmo que cite "rodapé" no nome.
+    // Se a seção já é de um bloco anterior, a IA só encaixou ali um rodapé não capturado.
+    if (section) return isUncapturedFooter && assigned.indexOf(section) < i;
+    return isUncapturedFooter || (lastAssigned >= 0 && i > lastAssigned);
+  });
   const insideIndexes = blocks.map((_, i) => i).filter((i) => !isOutside[i]);
   const bands: Array<BlockBand | null> = blocks.map(() => null);
 

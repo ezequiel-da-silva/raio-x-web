@@ -22,10 +22,12 @@ import {
 import {
   injectLogoUrl,
   removeEmptyActions,
+  removeContradictedContrast,
   repairRedesignHtml,
   stabilizeVisualDna,
   validateDomSectionIndexes,
 } from "./postprocess";
+import type { AccessibilityReport } from "@/lib/scraper/browser";
 
 const PRIMARY_GEMINI_MODEL =
   process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
@@ -33,6 +35,14 @@ const PRIMARY_GEMINI_MODEL =
 const DEFAULT_FALLBACK_MODELS = ["gemini-3.8-flash"];
 const MODEL_COOLDOWN_MS = 2 * 60 * 1000; // 2 minutos de circuit breaker após 503/429
 const modelCooldownUntil = new Map<string, number>();
+
+/** Prazo total de uma requisição, com margem para o limite de 60s das rotas (maxDuration). */
+export const REQUEST_BUDGET_MS = 50_000;
+
+/** Tempo mínimo para que valha a pena iniciar uma chamada ao modelo. */
+function getMinUsefulMs(label: string): number {
+  return label === "redesign_html" ? 15_000 : 10_000;
+}
 
 function isModelInCooldown(modelName: string): boolean {
   const until = modelCooldownUntil.get(modelName);
@@ -109,6 +119,10 @@ export interface AnalyzeWithGeminiInput extends BuildUserPromptInput {
   screenshotMimeType?: SupportedImageMimeType;
   fullPageScreenshotBase64?: string;
   pageSections?: string[];
+  /** Usado só no pós-processamento; não vai para o prompt. */
+  accessibility?: AccessibilityReport;
+  /** Instante (epoch ms) em que as chamadas ao modelo devem terminar. */
+  deadlineAt?: number;
   onFallback?: (fromModel: string, toModel: string) => void;
 }
 
@@ -232,7 +246,11 @@ function refineAnalysis<T extends StructuralAnalysisResult>(
   result: T,
   input: AnalyzeWithGeminiInput
 ): T {
-  const cleaned = removeEmptyActions(result);
+  const cleaned = removeContradictedContrast(
+    removeEmptyActions(result),
+    input.deterministic,
+    input.accessibility
+  );
   return {
     ...cleaned,
     visual_dna: stabilizeVisualDna(cleaned.visual_dna, input.deterministic),
@@ -251,6 +269,7 @@ interface RunGeminiChainOptions {
   responseJsonSchema?: unknown;
   maxOutputTokens?: number;
   timeoutMs?: number;
+  deadlineAt?: number;
   onFallback?: (fromModel: string, toModel: string) => void;
 }
 
@@ -262,6 +281,7 @@ async function runGeminiChain({
   responseJsonSchema,
   maxOutputTokens,
   timeoutMs,
+  deadlineAt = Number.POSITIVE_INFINITY,
   onFallback,
 }: RunGeminiChainOptions): Promise<{
   text: string;
@@ -285,11 +305,25 @@ async function runGeminiChain({
     return 2;
   };
 
+  const minUsefulMs = getMinUsefulMs(label);
+  const remainingMs = () => deadlineAt - Date.now();
+  const assertTimeLeft = () => {
+    if (remainingMs() >= minUsefulMs) return;
+    console.error(`[Gemini:${label}] Orçamento de tempo esgotado`, {
+      remainingMs: Math.max(0, remainingMs()),
+      lastReason: lastError ? parseGeminiErrorMeta(lastError).reason : null,
+    });
+    throw new Error("Tempo limite da análise atingido antes de o Gemini responder.", {
+      cause: lastError,
+    });
+  };
+
   const callModelWithTimeout = async (
     modelName: string,
     includeThinkingBudgetZero: boolean,
-    effectiveTimeoutMs: number
+    maxTimeoutMs: number
   ) => {
+    const effectiveTimeoutMs = Math.min(maxTimeoutMs, remainingMs());
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeoutPromise = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
@@ -334,6 +368,7 @@ async function runGeminiChain({
     let useThinkingBudgetZero = true;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      assertTimeLeft();
       try {
         response = await callModelWithTimeout(
           modelName,
@@ -351,6 +386,7 @@ async function runGeminiChain({
           (lowerMsg.includes("thinking") || lowerMsg.includes("invalid_argument"))
         ) {
           useThinkingBudgetZero = false;
+          assertTimeLeft();
           try {
             response = await callModelWithTimeout(
               modelName,
@@ -377,10 +413,12 @@ async function runGeminiChain({
           meta.reason === "model_unavailable" ||
           meta.reason === "timeout";
 
-        if (isTransient503 && attempt < maxAttempts) {
-          const backoffMs =
-            timing.retryDelayMs * Math.pow(2, attempt - 1) +
-            Math.floor(Math.random() * 400);
+        const backoffMs =
+          timing.retryDelayMs * Math.pow(2, attempt - 1) +
+          Math.floor(Math.random() * 400);
+        // Só insiste no mesmo modelo se ainda sobrar tempo útil para o reserva
+        const neededMs = backoffMs + minUsefulMs * (hasNextModel ? 2 : 1);
+        if (isTransient503 && attempt < maxAttempts && remainingMs() >= neededMs) {
           await new Promise((resolve) => setTimeout(resolve, backoffMs));
           continue;
         }
@@ -391,6 +429,7 @@ async function runGeminiChain({
         }
 
         if ((isTransient503 || isFallbackable) && hasNextModel) {
+          assertTimeLeft();
           const nextModel = modelChain[modelIdx + 1];
           console.error(`[Gemini:${label}] Falha no modelo; acionando fallback`, {
             model: modelName,
@@ -474,6 +513,7 @@ export async function analyzeWithGemini(
     responseMimeType: "application/json",
     responseJsonSchema,
     maxOutputTokens: isFullAnalysis ? 6144 : undefined,
+    deadlineAt: input.deadlineAt,
     onFallback: input.onFallback,
   });
 
@@ -537,6 +577,7 @@ export async function analyzeStructuralWithGemini(
     responseMimeType: "application/json",
     responseJsonSchema,
     maxOutputTokens: 4096,
+    deadlineAt: input.deadlineAt,
     onFallback: input.onFallback,
   });
 
@@ -606,6 +647,7 @@ export async function generateRedesignHtmlWithGemini(
     systemInstruction: REDESIGN_HTML_SYSTEM_PROMPT,
     responseMimeType: "text/plain",
     maxOutputTokens: 8192,
+    deadlineAt: input.deadlineAt,
     onFallback: input.onFallback,
   });
 
@@ -657,6 +699,7 @@ export interface ConsolidatedBlueprintResponse {
 export async function generateConsolidatedBlueprintWithGemini(input: {
   analysisA: BlueprintAnalysisRef;
   analysisB: BlueprintAnalysisRef;
+  deadlineAt?: number;
 }): Promise<ConsolidatedBlueprintResponse> {
   const userPrompt = buildBlueprintUserPrompt(input.analysisA, input.analysisB);
   const responseJsonSchema = z.toJSONSchema(ConsolidatedBlueprintSchema);
@@ -668,6 +711,7 @@ export async function generateConsolidatedBlueprintWithGemini(input: {
     responseMimeType: "application/json",
     responseJsonSchema,
     maxOutputTokens: 4096,
+    deadlineAt: input.deadlineAt,
   });
 
   let parsedJson: unknown;

@@ -11,7 +11,7 @@ O endpoint `POST /api/analyze` (`src/app/api/analyze/route.ts`) recebe `{ url, m
 3. `deterministic`: resultado local (`src/lib/analyzer/deterministic.ts`) — cores dominantes, fontes, `fontSizes` e `borderRadii`.
 4. `ai_analysis_complete` (apenas modo `full`): libera imediatamente **DNA Visual**, **Wireframe** e **Auditoria UX** após a Chamada 1 (`analyzeStructuralWithGemini`).
 5. `ai_complete`: resultado consolidado final com `redesign_hero.html_tailwind` e `modelUsed`.
-6. `error`: erro classificado (`INVALID_URL`, `TIMEOUT`, `AI_OVERLOADED`, `AI_RATE_LIMIT`, etc.). No modo `full`, falha na Chamada 2 emite `partialAnalysis: true` preservando as 3 abas já concluídas.
+6. `error`: erro classificado (`INVALID_URL`, `TIMEOUT`, `AI_OVERLOADED`, `AI_RATE_LIMIT`, etc.). No modo `full`, falha na Chamada 2 emite `partialAnalysis: true` preservando as 3 abas já concluídas; `message` traz só o motivo, e a UI orienta a gerar apenas o Redesign.
 
 ## 2. Pipeline de Scraping e IA
 
@@ -27,12 +27,13 @@ O endpoint `POST /api/analyze` (`src/app/api/analyze/route.ts`) recebe `{ url, m
 - **Gemini (`src/lib/ai/client.ts`, `prompt.ts`, `schema.ts`)**:
   - Modo `fold`: chamada única (`analyzeWithGemini`).
   - Modo `full`: pipeline sequencial — Chamada 1 estrutural JSON (`maxOutputTokens: 4096`) + Chamada 2 HTML puro com 1 imagem + `PageAssets` (`maxOutputTokens: 8192`).
-  - Pós-processamento em `src/lib/ai/postprocess.ts`: logo por placeholder, reparo de HTML cortado (resultado reparado não vai para o cache), validação de `dom_section_index`, tokens ancorados no DOM e filtro de ações vazias.
+  - Orçamento de tempo: `REQUEST_BUDGET_MS` (50s desde o início da requisição, incluindo o scraping) vale para `/api/analyze`, `/api/analyze-image` e `/api/blueprint`. O timeout de cada tentativa é limitado ao tempo restante; após um 503, só repete o mesmo modelo se sobrar tempo para o reserva, e nenhuma chamada começa com menos de 15s (Redesign) ou 10s (demais). O scraping em si não é interrompido.
+  - Pós-processamento em `src/lib/ai/postprocess.ts`: logo por placeholder, reparo de HTML cortado (resultado reparado não vai para o cache), validação de `dom_section_index`, tokens ancorados no DOM filtro de ações vazias e remoção de pedidos de contraste para textos que já passam em AA nas medições.
   - Cadeia de fallback com circuit breaker de 2 min em 503/429 (`gemini-3.5-flash-lite` → `gemini-3.8-flash`).
 
 ## 3. Caches em Memória (`src/app/api/analyze/route.ts`)
 
-Todos com **TTL de 5 minutos** e limite de **50 entradas** (chave `${mode}:${normalizedUrl}`):
+Todos com **TTL de 5 minutos** e limite de **50 entradas** (chave `${mode}:${normalizedUrl}`; scrape e estrutural também na URL final, quando há redirecionamento):
 - `analysisCache`: resultado completo (scrape + determinístico + IA).
 - `scrapeCache`: `ScrapeResult` + `DeterministicAnalysis` (evita reexecutar Playwright em retries).
 - `structuralCache`: Chamada 1 do modo `full` (reaproveitada quando `reuseScrape: true`, ex.: CTA *"Tentar gerar apenas o Redesign"*).
@@ -41,4 +42,5 @@ Todos com **TTL de 5 minutos** e limite de **50 entradas** (chave `${mode}:${nor
 
 Gerenciada em `src/lib/storage/history.ts` no banco `raiox_web_db` (`DB_VERSION = 2`):
 - **`analyses`** (`keyPath: "id"`, índice `createdAt`, máx. 30 itens): salva URL, modo (`fold | full | upload`), screenshots, `assets`, `captureInfo`, `accessibility` (opcional; ausente em análises antigas), `deterministic` e `result`.
+  - Se só o Redesign falhar, a análise é salva com `html_tailwind` vazio (`isPartialAnalysis`) e aparece como "Redesign pendente". A nova tentativa atualiza o mesmo `id`.
 - **`blueprints`** (`keyPath: "pairKey"`): persiste Blueprints Consolidados (A + B) gerados via `POST /api/blueprint` no `CompareView`.

@@ -63,21 +63,29 @@ export function RedesignTab({
   };
 
   if (!redesignHero || !redesignHero.html_tailwind || !screenshotBase64) {
-    if (!isAiLoading && partialError && onRetryRedesign) {
+    // Sem `redesignHero`, a IA não entregou nada; com ele vazio, só o HTML ficou pendente
+    const isOnlyRedesignPending = Boolean(redesignHero);
+    if (!isAiLoading && onRetryRedesign && (partialError || isOnlyRedesignPending)) {
       return (
         <div className="rounded-2xl border border-amber-500/30 bg-amber-950/20 p-6 sm:p-8 space-y-4 animate-tab-enter">
           <div className="flex items-start gap-3">
             <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400 mt-0.5" />
             <div className="space-y-1.5">
               <h3 className="text-sm font-semibold text-amber-100">
-                Redesign HTML temporariamente indisponível
+                {isOnlyRedesignPending
+                  ? "Redesign ainda não gerado"
+                  : "Redesign HTML temporariamente indisponível"}
               </h3>
               <p className="text-xs sm:text-sm leading-relaxed text-amber-200/85">
-                {partialError}
+                {isOnlyRedesignPending
+                  ? "DNA Visual, Wireframe e Auditoria UX já estão prontos. Falta só o HTML do Redesign."
+                  : partialError}
               </p>
-              <p className="text-xs text-zinc-400">
-                A captura de tela e a análise estrutural (DNA Visual, Wireframe e Auditoria UX) já estão em cache — tentar novamente gera apenas o HTML do Redesign.
-              </p>
+              {isOnlyRedesignPending && (
+                <p className="text-xs text-zinc-400">
+                  Se a análise tiver mais de 5 minutos, a captura e as outras abas podem ser refeitas.
+                </p>
+              )}
             </div>
           </div>
 
@@ -87,7 +95,7 @@ export function RedesignTab({
             className="inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-indigo-500/25 transition hover:bg-indigo-400 cursor-pointer"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            Tentar gerar apenas o Redesign
+            {isOnlyRedesignPending ? "Tentar gerar apenas o Redesign" : "Tentar novamente"}
           </button>
         </div>
       );

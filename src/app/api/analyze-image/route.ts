@@ -1,5 +1,6 @@
 import {
   analyzeWithGemini,
+  REQUEST_BUDGET_MS,
   type SupportedImageMimeType,
 } from "@/lib/ai/client";
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
@@ -24,6 +25,7 @@ const EMPTY_DETERMINISTIC: DeterministicAnalysis = {
 };
 
 export async function POST(request: Request): Promise<Response> {
+  const deadlineAt = Date.now() + REQUEST_BUDGET_MS;
   try {
     const contentType = request.headers.get("content-type") || "";
     let screenshotBase64 = "";
@@ -126,6 +128,7 @@ export async function POST(request: Request): Promise<Response> {
       screenshotMimeType,
       domTree: [],
       deterministic: EMPTY_DETERMINISTIC,
+      deadlineAt,
     });
 
     return Response.json({ ...aiResult, modelUsed });
@@ -144,6 +147,8 @@ export async function POST(request: Request): Promise<Response> {
     } else if (lower.includes("429") || lower.includes("quota")) {
       message =
         "Limite temporário de requisições da API do Gemini atingido. Aguarde um instante e tente novamente.";
+    } else if (lower.includes("tempo limite")) {
+      message = "O Gemini não respondeu a tempo. Tente enviar novamente em alguns instantes.";
     } else if (lower.includes("gemini_api_key")) {
       message = raw;
     }

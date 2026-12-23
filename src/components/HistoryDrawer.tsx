@@ -10,7 +10,11 @@ import {
   History,
   Check,
 } from "lucide-react";
-import type { SavedAnalysis, SavedAnalysisMode } from "@/lib/storage/history";
+import {
+  isPartialAnalysis,
+  type SavedAnalysis,
+  type SavedAnalysisMode,
+} from "@/lib/storage/history";
 import type { AnalysisResult } from "@/lib/ai/schema";
 
 interface HistoryDrawerProps {
@@ -247,6 +251,11 @@ export function HistoryDrawer({
                         >
                           {modeBadge.label}
                         </span>
+                        {isPartialAnalysis(item.result) && (
+                          <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                            Redesign pendente
+                          </span>
+                        )}
                         <span className="truncate max-w-[140px] rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 text-[10px] text-zinc-400">
                           {item.result.metadata.detected_niche}
                         </span>

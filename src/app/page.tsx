@@ -24,6 +24,8 @@ import type {
 import {
   clearHistory,
   deleteAnalysis,
+  generateId,
+  isPartialAnalysis,
   listAnalyses,
   saveAnalysis,
   type SavedAnalysis,
@@ -193,6 +195,10 @@ export default function HomePage() {
   const latestScreenshotRef = useRef<ScreenshotPayload | null>(null);
   const latestDeterministicRef = useRef<DeterministicAnalysis | null>(null);
   const activeRunModeRef = useRef<AnalysisMode>("fold");
+  // Item do Histórico da análise em tela: a nova tentativa atualiza o mesmo registro
+  const savedEntryRef = useRef<{ id: string; createdAt: string } | null>(null);
+  const pendingPartialRef = useRef<AnalysisResult | null>(null);
+  const hasFinalEventRef = useRef(false);
 
   const refreshHistory = useCallback(async () => {
     const items = await listAnalyses();
@@ -215,6 +221,52 @@ export default function HomePage() {
     setStage("idle");
     setStatusMessage("");
   }, []);
+
+  const saveCurrentRun = useCallback(
+    (result: AnalysisResult) => {
+      const shot = latestScreenshotRef.current;
+      // Páginas com aviso de login ou anti-bot não vão para o Histórico
+      if (!shot || shot.warning) return;
+
+      const entry = savedEntryRef.current ?? {
+        id: generateId(),
+        createdAt: new Date().toISOString(),
+      };
+      savedEntryRef.current = entry;
+      void saveAnalysis({
+        ...entry,
+        url: shot.finalUrl,
+        title: shot.title || shot.finalUrl,
+        mode: activeRunModeRef.current,
+        screenshot: shot.screenshot,
+        mimeType: shot.mimeType,
+        fullPageScreenshot: shot.fullPageScreenshot,
+        mobileScreenshot: shot.mobileScreenshot,
+        assets: shot.assets,
+        captureInfo: shot.captureInfo,
+        accessibility: shot.accessibility,
+        deterministic: latestDeterministicRef.current ?? undefined,
+        result,
+      }).then(() => refreshHistory());
+    },
+    [refreshHistory]
+  );
+
+  const handleRunFailure = useCallback(
+    (message: string) => {
+      setStage("error");
+      setErrorMessage(message);
+      setStatusMessage(message);
+      if (pendingPartialRef.current) {
+        saveCurrentRun(pendingPartialRef.current);
+        pendingPartialRef.current = null;
+      }
+      if (latestDeterministicRef.current) {
+        setActiveTab("visual_dna");
+      }
+    },
+    [saveCurrentRun]
+  );
 
   const handleSseBlock = useCallback((rawBlock: string) => {
     const lines = rawBlock.split("\n");
@@ -269,9 +321,12 @@ export default function HomePage() {
       const fullPayload = payload as AnalysisResult & { modelUsed?: string };
       const { modelUsed: used, ...partialData } = fullPayload;
       setAiResult(partialData);
+      pendingPartialRef.current = partialData;
       if (used) setModelUsed(used);
       setStage("analyzing_ai");
     } else if (eventName === "ai_complete") {
+      hasFinalEventRef.current = true;
+      pendingPartialRef.current = null;
       const fullPayload = payload as AnalysisResult & { modelUsed?: string };
       const { modelUsed: used, ...data } = fullPayload;
       setAiResult(data);
@@ -284,36 +339,14 @@ export default function HomePage() {
           : "Análise completa! Explore as 4 abas abaixo."
       );
 
-      // Salva automaticamente no IndexedDB (pula quando houver warning de BOT_OR_LOGIN_WALL)
-      const shot = latestScreenshotRef.current;
-      if (shot && !shot.warning) {
-        void saveAnalysis({
-          url: shot.finalUrl,
-          title: shot.title || shot.finalUrl,
-          mode: activeRunModeRef.current,
-          screenshot: shot.screenshot,
-          mimeType: shot.mimeType,
-          fullPageScreenshot: shot.fullPageScreenshot,
-          mobileScreenshot: shot.mobileScreenshot,
-          assets: shot.assets,
-          captureInfo: shot.captureInfo,
-          accessibility: shot.accessibility,
-          deterministic: latestDeterministicRef.current ?? undefined,
-          result: data,
-        }).then(() => refreshHistory());
-      }
+      saveCurrentRun(data);
     } else if (eventName === "error") {
       const data = payload as { message?: string };
-      setStage("error");
-      const msg = data.message || "Falha ao analisar a URL informada.";
-      setErrorMessage(msg);
-      setStatusMessage(msg);
-      if (latestDeterministicRef.current) {
-        setActiveTab("visual_dna");
-      }
+      hasFinalEventRef.current = true;
+      handleRunFailure(data.message || "Falha ao analisar a URL informada.");
     }
     },
-    [refreshHistory]
+    [handleRunFailure, saveCurrentRun]
   );
 
   const handleAnalyze = useCallback(
@@ -323,13 +356,18 @@ export default function HomePage() {
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
-      activeRunModeRef.current = mode;
+      // A nova tentativa mantém o modo da análise em tela, não o selecionado agora
+      const runMode = reuseScrape ? activeRunModeRef.current : mode;
+      activeRunModeRef.current = runMode;
+      pendingPartialRef.current = null;
+      hasFinalEventRef.current = false;
       setComparePair(null);
       setErrorMessage(null);
-      setAiResult(null);
-      setModelUsed(null);
 
       if (!reuseScrape) {
+        savedEntryRef.current = null;
+        setAiResult(null);
+        setModelUsed(null);
         latestScreenshotRef.current = null;
         latestDeterministicRef.current = null;
         setScreenshotData(null);
@@ -346,7 +384,7 @@ export default function HomePage() {
         const response = await fetch("/api/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url, mode, reuseScrape }),
+          body: JSON.stringify({ url, mode: runMode, reuseScrape }),
           signal: controller.signal,
         });
 
@@ -376,6 +414,9 @@ export default function HomePage() {
         if (buffer.trim()) {
           handleSseBlock(buffer);
         }
+        if (!hasFinalEventRef.current) {
+          throw new Error("A conexão foi interrompida antes do fim da análise.");
+        }
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
           return;
@@ -384,16 +425,14 @@ export default function HomePage() {
           err instanceof Error
             ? err.message
             : "Erro de conexão ao executar a análise.";
-        setStage("error");
-        setErrorMessage(msg);
-        setStatusMessage(msg);
+        handleRunFailure(msg);
       } finally {
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null;
         }
       }
     },
-    [handleSseBlock, mode]
+    [handleRunFailure, handleSseBlock, mode]
   );
 
   const handleUploadImage = useCallback(
@@ -419,6 +458,8 @@ export default function HomePage() {
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
+      savedEntryRef.current = null;
+      pendingPartialRef.current = null;
       setComparePair(null);
       setErrorMessage(null);
       setDeterministic(null);
@@ -506,9 +547,11 @@ export default function HomePage() {
   );
 
   const handleOpenSavedAnalysis = useCallback((saved: SavedAnalysis) => {
-    setComparePair(null);
-    setErrorMessage(null);
-    setScreenshotData({
+    // Evita que uma análise em andamento sobrescreva o item aberto
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+
+    const savedScreenshot: ScreenshotPayload = {
       screenshot: saved.screenshot,
       mimeType: saved.mimeType,
       fullPageScreenshot: saved.fullPageScreenshot,
@@ -518,7 +561,16 @@ export default function HomePage() {
       accessibility: saved.accessibility,
       title: saved.title,
       finalUrl: saved.url,
-    });
+    };
+    savedEntryRef.current = { id: saved.id, createdAt: saved.createdAt };
+    pendingPartialRef.current = null;
+    latestScreenshotRef.current = savedScreenshot;
+    latestDeterministicRef.current = saved.deterministic ?? null;
+    if (saved.mode !== "upload") activeRunModeRef.current = saved.mode;
+
+    setComparePair(null);
+    setErrorMessage(null);
+    setScreenshotData(savedScreenshot);
     setDeterministic(saved.deterministic ?? null);
     setAiResult(saved.result);
     if (previewScrollRef.current) {
@@ -580,6 +632,7 @@ export default function HomePage() {
     [handleUploadImage, screenshotData?.finalUrl]
   );
 
+  const isRedesignPending = Boolean(aiResult && isPartialAnalysis(aiResult));
   const hasAnyResults = Boolean(screenshotData || deterministic || aiResult);
 
   return (
@@ -644,7 +697,32 @@ export default function HomePage() {
         </section>
 
         {/* Alerta de erro */}
-        {errorMessage && (
+        {errorMessage && isRedesignPending && (
+          <div className="mx-auto max-w-3xl flex items-start gap-3 rounded-2xl border border-amber-500/30 bg-amber-950/25 p-4 text-sm text-amber-200">
+            <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400 mt-0.5" />
+            <div className="flex-1 space-y-1.5">
+              <p className="font-semibold text-amber-100">Só o Redesign não foi gerado</p>
+              <p className="text-xs sm:text-sm text-amber-200/90">
+                {errorMessage} DNA Visual, Wireframe e Auditoria UX estão prontos abaixo.
+              </p>
+              <p className="text-xs text-amber-200/75">
+                Depois de cerca de 5 minutos, a captura e a análise podem ser refeitas.
+              </p>
+              {screenshotData?.finalUrl && !isLoading && (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleAnalyze(screenshotData.finalUrl, { reuseScrape: true })}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/25 cursor-pointer"
+                  >
+                    Tentar gerar apenas o Redesign
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+        {errorMessage && !isRedesignPending && (
           <div className="mx-auto max-w-3xl flex items-start gap-3 rounded-2xl border border-rose-500/30 bg-rose-950/25 p-4 text-sm text-rose-200">
             <AlertTriangle className="h-5 w-5 shrink-0 text-rose-400 mt-0.5" />
             <div className="flex-1 space-y-1.5">

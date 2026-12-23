@@ -3,6 +3,7 @@ import {
   analyzeWithGemini,
   analyzeStructuralWithGemini,
   generateRedesignHtmlWithGemini,
+  REQUEST_BUDGET_MS,
 } from "@/lib/ai/client";
 import type {
   AnalysisResult,
@@ -134,6 +135,14 @@ function setCachedAnalysis(key: string, entry: Omit<CachedAnalysisEntry, "expire
   });
 }
 
+function getFinalCacheKey(mode: AnalysisMode, finalUrl: string): string | null {
+  try {
+    return `${mode}:${normalizeTargetUrl(finalUrl)}`;
+  } catch {
+    return null;
+  }
+}
+
 function formatSseEvent(event: string, data: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
@@ -187,7 +196,7 @@ function classifyError(error: unknown): { code: string; message: string } {
     return {
       code: "AI_OVERLOADED",
       message:
-        "O servidor de IA do Gemini está com alta demanda no momento. Isso costuma ser temporário — aguarde alguns segundos e clique em Analisar novamente.",
+        "O servidor de IA do Gemini está com alta demanda no momento. Isso costuma ser temporário — aguarde alguns segundos e tente novamente.",
     };
   }
 
@@ -240,7 +249,22 @@ function classifyError(error: unknown): { code: string; message: string } {
   };
 }
 
+/** Motivo em uma frase para quando só o HTML do Redesign falha. */
+function describeRedesignFailure(code: string): string {
+  switch (code) {
+    case "AI_OVERLOADED":
+      return "O Gemini está com alta demanda no momento.";
+    case "TIMEOUT":
+      return "O Gemini não respondeu a tempo.";
+    case "AI_RATE_LIMIT":
+      return "O limite temporário de requisições do Gemini foi atingido.";
+    default:
+      return "O Gemini não conseguiu gerar o HTML desta vez.";
+  }
+}
+
 export async function POST(request: Request): Promise<Response> {
+  const deadlineAt = Date.now() + REQUEST_BUDGET_MS;
   const encoder = new TextEncoder();
 
   let rawBody: unknown;
@@ -365,6 +389,12 @@ export async function POST(request: Request): Promise<Response> {
           }
         }
 
+        // A nova tentativa usa a URL final, que muda quando o site redireciona
+        const finalCacheKey = getFinalCacheKey(mode, scrapeResult.finalUrl) ?? cacheKey;
+        if (!cachedScrape && !scrapeResult.warning && finalCacheKey !== cacheKey) {
+          setCachedScrape(finalCacheKey, { scrapeResult, deterministic });
+        }
+
         // 2. event: screenshot
         send("screenshot", {
           screenshot: scrapeResult.screenshotBase64,
@@ -407,6 +437,8 @@ export async function POST(request: Request): Promise<Response> {
           captureInfo: scrapeResult.captureInfo,
           domTree: scrapeResult.domTree,
           deterministic,
+          accessibility: scrapeResult.accessibility,
+          deadlineAt,
         };
 
         let fallbackNotified = false;
@@ -451,11 +483,13 @@ export async function POST(request: Request): Promise<Response> {
               `[Analyze:full] Chamada 1 (Estrutural JSON, ${scrapeResult.pageSections?.length ?? 1} faixas) concluída em ${(structuralRes.durationMs / 1000).toFixed(1)}s (${structuralRes.modelUsed})`
             );
             if (!scrapeResult.warning) {
-              setCachedStructural(cacheKey, {
-                result: structuralRes.result,
-                modelUsed: structuralRes.modelUsed,
-                durationMs: structuralRes.durationMs,
-              });
+              for (const key of new Set([cacheKey, finalCacheKey])) {
+                setCachedStructural(key, {
+                  result: structuralRes.result,
+                  modelUsed: structuralRes.modelUsed,
+                  durationMs: structuralRes.durationMs,
+                });
+              }
             }
           }
 
@@ -492,11 +526,11 @@ export async function POST(request: Request): Promise<Response> {
             console.log(
               `[Analyze:full] Chamada 2 falhou após ${(totalAiMs / 1000).toFixed(1)}s totais (mantendo 3 abas preenchidas)`
             );
-            const classified = classifyError(htmlErr);
+            const { code } = classifyError(htmlErr);
             send("error", {
-              ...classified,
+              code,
               partialAnalysis: true,
-              message: `DNA Visual, Wireframe e Auditoria UX foram concluídos, mas o HTML do Redesign falhou: ${classified.message}`,
+              message: describeRedesignFailure(code),
             });
             return;
           }
