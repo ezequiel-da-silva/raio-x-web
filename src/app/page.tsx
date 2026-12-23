@@ -22,6 +22,8 @@ import {
   Download,
 } from "lucide-react";
 import type { AnalysisResult } from "@/lib/ai/schema";
+import { getActionText } from "@/lib/ai/actions";
+import { toTiles, type CaptureTile } from "@/lib/capture/tiles";
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
 import type {
   AccessibilityReport,
@@ -45,6 +47,7 @@ import {
   type AnalysisStage,
 } from "@/components/UrlInputBar";
 import { HistoryDrawer, type UndoNotice } from "@/components/HistoryDrawer";
+import { CaptureImage } from "@/components/CaptureImage";
 import { CompareView } from "@/components/CompareView";
 import { VisualDnaTab } from "@/components/tabs/VisualDnaTab";
 import { WireframeTab } from "@/components/tabs/WireframeTab";
@@ -55,8 +58,8 @@ type TabId = "visual_dna" | "wireframe" | "ux_audit" | "redesign";
 
 interface ScreenshotPayload {
   screenshot: string;
-  fullPageScreenshot?: string;
-  mobileScreenshot?: string;
+  captureTiles?: CaptureTile[];
+  mobileTiles?: CaptureTile[];
   assets?: PageAssets;
   captureInfo?: CaptureInfo;
   accessibility?: AccessibilityReport;
@@ -165,7 +168,7 @@ function buildSingleAnalysisMarkdown(
   );
 
   ux_audit.quick_wins.forEach((win) => {
-    lines.push(`- [ ] ${win.trim()}`);
+    lines.push(`- [ ] ${getActionText(win).trim()}`);
   });
 
   if (ux_audit.microcopy_suggestions.length > 0) {
@@ -284,8 +287,14 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    void refreshHistory();
-  }, [refreshHistory]);
+    let isCancelled = false;
+    listAnalyses().then((items) => {
+      if (!isCancelled) setHistory(items);
+    });
+    return () => {
+      isCancelled = true;
+    };
+  }, []);
 
   const isLoading =
     stage === "scraping" ||
@@ -326,8 +335,8 @@ export default function HomePage() {
         mode: activeRunModeRef.current,
         screenshot: shot.screenshot,
         mimeType: shot.mimeType,
-        fullPageScreenshot: shot.fullPageScreenshot,
-        mobileScreenshot: shot.mobileScreenshot,
+        captureTiles: shot.captureTiles,
+        mobileTiles: shot.mobileTiles,
         assets: shot.assets,
         captureInfo: shot.captureInfo,
         accessibility: shot.accessibility,
@@ -350,7 +359,7 @@ export default function HomePage() {
         source: {
           url: shot.finalUrl,
           title: shot.title,
-          fullPageScreenshot: shot.fullPageScreenshot,
+          tiles: shot.captureTiles ?? [],
           assets: shot.assets,
           captureInfo: shot.captureInfo,
           deterministic: latestDeterministicRef.current,
@@ -419,7 +428,7 @@ export default function HomePage() {
       }
       setStage("screenshot");
       setStatusMessage(
-        data.fullPageScreenshot
+        data.captureTiles?.length
           ? "Captura da página inteira concluída. Extraindo cores e fontes..."
           : "Captura da primeira tela concluída. Extraindo cores e fontes..."
       );
@@ -674,8 +683,8 @@ export default function HomePage() {
     const savedScreenshot: ScreenshotPayload = {
       screenshot: saved.screenshot,
       mimeType: saved.mimeType,
-      fullPageScreenshot: saved.fullPageScreenshot,
-      mobileScreenshot: saved.mobileScreenshot,
+      captureTiles: toTiles(saved.captureTiles, saved.fullPageScreenshot),
+      mobileTiles: toTiles(saved.mobileTiles, saved.mobileScreenshot),
       assets: saved.assets,
       captureInfo: saved.captureInfo,
       accessibility: saved.accessibility,
@@ -775,6 +784,7 @@ export default function HomePage() {
     [handleUploadImage, screenshotData?.finalUrl]
   );
 
+  const hasFullPage = Boolean(screenshotData?.captureTiles?.length);
   const hasAnyResults = Boolean(screenshotData || deterministic || aiResult);
 
   return (
@@ -966,34 +976,34 @@ export default function HomePage() {
 
                 {isLoading && !aiResult && (
                   <div className="border-t border-zinc-800 bg-zinc-950/70 p-4 space-y-3">
-                    {screenshotData.fullPageScreenshot && (
+                    {hasFullPage && (
                       <p className="text-center text-xs font-mono text-zinc-400">
-                        Visualizando Página Completa (até 1440×6000) · role dentro da moldura para inspecionar
+                        Página completa · role dentro da moldura para inspecionar
                       </p>
                     )}
 
                     <div
                       ref={previewScrollRef}
                       className={`mx-auto max-w-4xl overflow-hidden rounded-xl border border-zinc-800 shadow-lg shadow-black/40 ${
-                        screenshotData.fullPageScreenshot
+                        hasFullPage
                           ? "max-h-[600px] overflow-y-auto"
                           : ""
                       }`}
                     >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={
-                          screenshotData.fullPageScreenshot
-                            ? `data:image/jpeg;base64,${screenshotData.fullPageScreenshot}`
-                            : `data:${screenshotData.mimeType || "image/jpeg"};base64,${screenshotData.screenshot}`
-                        }
-                        alt={
-                          screenshotData.fullPageScreenshot
-                            ? `Captura da página inteira de ${screenshotData.finalUrl}`
-                            : `Captura da primeira tela de ${screenshotData.finalUrl}`
-                        }
-                        className="w-full h-auto block object-cover object-top"
-                      />
+                      {screenshotData.captureTiles?.length ? (
+                        <CaptureImage
+                          tiles={screenshotData.captureTiles}
+                          tileWidth={1440}
+                          alt={`Captura da página inteira de ${screenshotData.finalUrl}`}
+                        />
+                      ) : (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={`data:${screenshotData.mimeType || "image/jpeg"};base64,${screenshotData.screenshot}`}
+                          alt={`Captura da primeira tela de ${screenshotData.finalUrl}`}
+                          className="w-full h-auto block object-cover object-top"
+                        />
+                      )}
                     </div>
                   </div>
                 )}
@@ -1047,7 +1057,7 @@ export default function HomePage() {
                   const Icon = tab.icon;
                   const isActive = activeTab === tab.id;
                   const tabLabel =
-                    tab.id === "redesign" && screenshotData?.fullPageScreenshot
+                    tab.id === "redesign" && hasFullPage
                       ? "Redesign Completo"
                       : tab.label;
                   return (
@@ -1082,6 +1092,8 @@ export default function HomePage() {
                   <VisualDnaTab
                     visualDna={aiResult?.visual_dna}
                     deterministic={deterministic}
+                    wireframeBlocks={aiResult?.wireframe_blocks}
+                    onFocusWireframeSection={handleFocusWireframeSection}
                     isAiLoading={isLoading}
                   />
                 )}
@@ -1090,7 +1102,7 @@ export default function HomePage() {
                     blocks={aiResult?.wireframe_blocks}
                     metadata={aiResult?.metadata}
                     screenshotBase64={screenshotData?.screenshot}
-                    fullPageScreenshotBase64={screenshotData?.fullPageScreenshot}
+                    captureTiles={screenshotData?.captureTiles}
                     screenshotMimeType={screenshotData?.mimeType}
                     domSections={screenshotData?.assets?.sections}
                     captureInfo={screenshotData?.captureInfo}
@@ -1111,8 +1123,8 @@ export default function HomePage() {
                 {activeTab === "redesign" && (
                   <RedesignTab
                     screenshotBase64={screenshotData?.screenshot}
-                    fullPageScreenshotBase64={screenshotData?.fullPageScreenshot}
-                    mobileScreenshotBase64={screenshotData?.mobileScreenshot}
+                    captureTiles={screenshotData?.captureTiles}
+                    mobileTiles={screenshotData?.mobileTiles}
                     screenshotMimeType={screenshotData?.mimeType}
                     captureInfo={screenshotData?.captureInfo}
                     surfaceColor={aiResult?.visual_dna.palette.surface}

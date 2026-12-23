@@ -4,13 +4,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LayoutTemplate, Layers, Columns2, Rows3, X } from "lucide-react";
 import type { AnalysisResult, WireframeBlock } from "@/lib/ai/schema";
 import type { CaptureInfo, ExtractedSection } from "@/lib/scraper/browser";
-import { resolveBlockBands } from "@/lib/wireframe/bands";
+import type { CaptureTile } from "@/lib/capture/tiles";
+import { resolveBlockBands, type BandPrecision } from "@/lib/wireframe/bands";
+import { CaptureImage } from "@/components/CaptureImage";
 
 interface WireframeTabProps {
   blocks?: AnalysisResult["wireframe_blocks"];
   metadata?: AnalysisResult["metadata"];
   screenshotBase64?: string | null;
-  fullPageScreenshotBase64?: string | null;
+  captureTiles?: CaptureTile[];
   screenshotMimeType?: string;
   domSections?: ExtractedSection[];
   captureInfo?: CaptureInfo;
@@ -34,6 +36,21 @@ const HEIGHT_BADGE: Record<
   lg: {
     label: "Destaque LG",
     className: "border-indigo-500/30 bg-indigo-500/15 text-indigo-300",
+  },
+};
+
+const PRECISION_BADGE: Record<BandPrecision, { label: string; className: string }> = {
+  dom: {
+    label: "Coordenadas DOM",
+    className: "border-emerald-500/25 bg-emerald-500/10 text-emerald-300",
+  },
+  visual: {
+    label: "Posição vista pela IA",
+    className: "border-sky-500/25 bg-sky-500/10 text-sky-300",
+  },
+  estimated: {
+    label: "Posição estimada",
+    className: "border-zinc-700 bg-zinc-900 text-zinc-400",
   },
 };
 
@@ -147,7 +164,7 @@ function inferBlockChips(block: WireframeBlock): string[] {
 export function WireframeTab({
   blocks,
   screenshotBase64,
-  fullPageScreenshotBase64,
+  captureTiles,
   screenshotMimeType = "image/jpeg",
   domSections,
   captureInfo,
@@ -159,8 +176,23 @@ export function WireframeTab({
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [lockedIndex, setLockedIndex] = useState<number | null>(null);
 
+  // "Ver na página" pode pedir a mesma seção de novo: ao ser atendido, o pedido volta a null
+  const [handledFocus, setHandledFocus] = useState<number | null>(null);
+  const requestedFocus =
+    typeof initialFocusedIndex === "number" && blocks?.[initialFocusedIndex]
+      ? initialFocusedIndex
+      : null;
+  if (requestedFocus !== handledFocus) {
+    setHandledFocus(requestedFocus);
+    if (requestedFocus !== null) {
+      setViewMode("split");
+      setLockedIndex(requestedFocus);
+      setHoveredIndex(null);
+    }
+  }
+
   const captureColumnRef = useRef<HTMLDivElement>(null);
-  const captureImageRef = useRef<HTMLImageElement>(null);
+  const captureRef = useRef<HTMLDivElement>(null);
   const screenshotScrollRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<Array<HTMLLIElement | null>>([]);
 
@@ -191,8 +223,8 @@ export function WireframeTab({
   };
 
   // No modo Rápida a captura é só a primeira dobra, então o que vem depois está fora dela
-  const isPartialCapture = captureInfo?.isPartialCapture ?? !fullPageScreenshotBase64;
-  const { bands, usesRealCoords } = useMemo(
+  const isPartialCapture = captureInfo?.isPartialCapture ?? !captureTiles?.length;
+  const { bands, precision } = useMemo(
     () => resolveBlockBands(blocks ?? [], domSections, isPartialCapture),
     [blocks, domSections, isPartialCapture]
   );
@@ -225,33 +257,24 @@ export function WireframeTab({
   );
 
   useEffect(() => {
-    if (
-      initialFocusedIndex === null ||
-      initialFocusedIndex === undefined ||
-      !blocks ||
-      initialFocusedIndex < 0 ||
-      initialFocusedIndex >= blocks.length
-    ) {
-      return;
-    }
-
-    setViewMode("split");
-    setLockedIndex(initialFocusedIndex);
-    setHoveredIndex(null);
+    if (requestedFocus === null) return;
 
     let isCancelled = false;
     const timer = window.setTimeout(async () => {
-      // Sem a imagem carregada, a captura ainda não tem altura para rolar
-      await captureImageRef.current?.decode().catch(() => undefined);
+      // Imagem sem altura conhecida só dá para rolar depois de carregar
+      const pending = captureRef.current?.querySelectorAll<HTMLImageElement>("img:not([height])");
+      await Promise.all(
+        Array.from(pending ?? [], (image) => image.decode().catch(() => undefined))
+      );
       if (isCancelled) return;
 
-      scrollScreenshotToBand(initialFocusedIndex);
+      scrollScreenshotToBand(requestedFocus);
       // Com as colunas empilhadas, o card fica longe da captura: mostra a faixa destacada
       const isStacked = !window.matchMedia("(min-width: 1024px)").matches;
-      if (isStacked && bands[initialFocusedIndex] && captureColumnRef.current) {
+      if (isStacked && bands[requestedFocus] && captureColumnRef.current) {
         captureColumnRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
       } else {
-        cardRefs.current[initialFocusedIndex]?.scrollIntoView({
+        cardRefs.current[requestedFocus]?.scrollIntoView({
           behavior: "smooth",
           block: "center",
         });
@@ -263,7 +286,7 @@ export function WireframeTab({
       isCancelled = true;
       window.clearTimeout(timer);
     };
-  }, [initialFocusedIndex, blocks, bands, scrollScreenshotToBand, onConsumeFocus]);
+  }, [requestedFocus, bands, scrollScreenshotToBand, onConsumeFocus]);
 
   const handleCardEnter = (index: number) => {
     setHoveredIndex(index);
@@ -326,12 +349,10 @@ export function WireframeTab({
               {screenshotBase64 && (
                 <span
                   className={`rounded-md border px-1.5 py-0.5 text-xs font-medium ${
-                    usesRealCoords
-                      ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
-                      : "border-zinc-700 bg-zinc-900 text-zinc-400"
+                    PRECISION_BADGE[precision].className
                   }`}
                 >
-                  {usesRealCoords ? "Coordenadas DOM" : "Posição estimada"}
+                  {PRECISION_BADGE[precision].label}
                 </span>
               )}
             </div>
@@ -392,7 +413,7 @@ export function WireframeTab({
                   <span className="font-mono text-zinc-400">
                     {activeBlockIndex !== null
                       ? `Seção ${String(activeBlockIndex + 1).padStart(2, "0")} selecionada`
-                      : fullPageScreenshotBase64
+                      : captureTiles?.length
                         ? "Página Completa (passe nos cards)"
                         : "Topo da página"}
                   </span>
@@ -414,18 +435,21 @@ export function WireframeTab({
                 ref={screenshotScrollRef}
                 className="max-h-[calc(100vh-12rem)] lg:max-h-[calc(100vh-16rem)] overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-950 shadow-lg shadow-black/40"
               >
-                <div className="relative w-full">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    ref={captureImageRef}
-                    src={
-                      fullPageScreenshotBase64
-                        ? `data:image/jpeg;base64,${fullPageScreenshotBase64}`
-                        : `data:${screenshotMimeType};base64,${screenshotBase64}`
-                    }
-                    alt="Versão atual da página para comparação com o wireframe"
-                    className="w-full h-auto block object-cover object-top"
-                  />
+                <div ref={captureRef} className="relative w-full">
+                  {captureTiles?.length ? (
+                    <CaptureImage
+                      tiles={captureTiles}
+                      tileWidth={1440}
+                      alt="Versão atual da página para comparação com o wireframe"
+                    />
+                  ) : (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={`data:${screenshotMimeType};base64,${screenshotBase64}`}
+                      alt="Versão atual da página para comparação com o wireframe"
+                      className="w-full h-auto block object-cover object-top"
+                    />
+                  )}
 
                   {/* Faixas proporcionais (SM/MD/LG) e pins numerados discretos */}
                   <div className="pointer-events-none absolute inset-0">

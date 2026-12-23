@@ -12,6 +12,7 @@ import {
   runDeterministicAnalysis,
   type DeterministicAnalysis,
 } from "@/lib/analyzer/deterministic";
+import type { CaptureTile } from "@/lib/capture/tiles";
 import {
   normalizeTargetUrl,
   scrapePage,
@@ -32,8 +33,8 @@ const RequestBodySchema = z.object({
 
 interface CachedAnalysisEntry {
   screenshot: string;
-  fullPageScreenshot?: string;
-  mobileScreenshot?: string;
+  captureTiles?: CaptureTile[];
+  mobileTiles?: CaptureTile[];
   assets?: PageAssets;
   captureInfo?: CaptureInfo;
   accessibility?: AccessibilityReport;
@@ -321,8 +322,8 @@ export async function POST(request: Request): Promise<Response> {
 
           send("screenshot", {
             screenshot: cached.screenshot,
-            fullPageScreenshot: cached.fullPageScreenshot,
-            mobileScreenshot: cached.mobileScreenshot,
+            captureTiles: cached.captureTiles,
+            mobileTiles: cached.mobileTiles,
             assets: cached.assets,
             captureInfo: cached.captureInfo,
             accessibility: cached.accessibility,
@@ -382,8 +383,8 @@ export async function POST(request: Request): Promise<Response> {
         // 2. event: screenshot
         send("screenshot", {
           screenshot: scrapeResult.screenshotBase64,
-          fullPageScreenshot: scrapeResult.fullPageScreenshotBase64,
-          mobileScreenshot: scrapeResult.mobileScreenshotBase64,
+          captureTiles: scrapeResult.captureTiles,
+          mobileTiles: scrapeResult.mobileTiles,
           assets: scrapeResult.assets,
           captureInfo: scrapeResult.captureInfo,
           accessibility: scrapeResult.accessibility,
@@ -410,8 +411,7 @@ export async function POST(request: Request): Promise<Response> {
           url: scrapeResult.finalUrl,
           title: scrapeResult.title,
           screenshotBase64: scrapeResult.screenshotBase64,
-          fullPageScreenshotBase64: scrapeResult.fullPageScreenshotBase64,
-          pageSections: scrapeResult.pageSections,
+          captureTiles: scrapeResult.captureTiles,
           pageAssets: scrapeResult.assets,
           captureInfo: scrapeResult.captureInfo,
           domTree: scrapeResult.domTree,
@@ -444,7 +444,7 @@ export async function POST(request: Request): Promise<Response> {
               onFallback: notifyFallbackOnce,
             });
             console.log(
-              `[Analyze:full] Análise estrutural (${scrapeResult.pageSections?.length ?? 1} faixas) concluída em ${(structuralRes.durationMs / 1000).toFixed(1)}s (${structuralRes.modelUsed})`
+              `[Analyze:full] Análise estrutural (${scrapeResult.captureTiles?.length ?? 1} faixas) concluída em ${(structuralRes.durationMs / 1000).toFixed(1)}s (${structuralRes.modelUsed})`
             );
             structural = {
               result: structuralRes.result,
@@ -480,8 +480,8 @@ export async function POST(request: Request): Promise<Response> {
         if (!scrapeResult.warning) {
           setCachedAnalysis(cacheKey, {
             screenshot: scrapeResult.screenshotBase64,
-            fullPageScreenshot: scrapeResult.fullPageScreenshotBase64,
-            mobileScreenshot: scrapeResult.mobileScreenshotBase64,
+            captureTiles: scrapeResult.captureTiles,
+            mobileTiles: scrapeResult.mobileTiles,
             assets: scrapeResult.assets,
             captureInfo: scrapeResult.captureInfo,
             accessibility: scrapeResult.accessibility,

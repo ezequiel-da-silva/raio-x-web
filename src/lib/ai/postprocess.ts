@@ -1,4 +1,6 @@
-import type { AnalysisResult, WireframeBlock } from "@/lib/ai/schema";
+import { getActionText } from "@/lib/ai/actions";
+import type { AnalysisResult, VisualRange, WireframeBlock } from "@/lib/ai/schema";
+import { getTilesHeight, type CaptureTile } from "@/lib/capture/tiles";
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
 import type { AccessibilityReport, ExtractedSection } from "@/lib/scraper/browser";
 import {
@@ -208,6 +210,105 @@ export function repairRedesignPart(
 /* Wireframe: validação da associação bloco -> seção DOM                       */
 /* -------------------------------------------------------------------------- */
 
+/** Posições da maior sequência em ordem crescente de valor. */
+function findOrderedPositions(
+  candidates: Array<{ position: number; value: number }>
+): Set<number> {
+  const chains: number[][] = [];
+  candidates.forEach((candidate, i) => {
+    let best: number[] = [];
+    for (let j = 0; j < i; j += 1) {
+      if (candidates[j].value <= candidate.value && chains[j].length > best.length) {
+        best = chains[j];
+      }
+    }
+    chains.push([...best, candidate.position]);
+  });
+  return new Set(
+    chains.reduce<number[]>((acc, chain) => (chain.length > acc.length ? chain : acc), [])
+  );
+}
+
+const MIN_VISUAL_BLOCK_PX = 24;
+// Diferença até a qual um limite visto pela IA é o mesmo que a borda medida no DOM
+const SNAP_DISTANCE_PX = 80;
+// Vãos e sobreposições até este tamanho são imprecisão da IA, não conteúdo sem bloco
+const MAX_BOUNDARY_ERROR_PX = 400;
+
+/**
+ * Converte a posição que a IA viu nas faixas para a escala da captura inteira. Posições fora
+ * da captura, invertidas ou fora de ordem são descartadas.
+ */
+export function locateBlocksVisually(
+  blocks: Array<WireframeBlock & { visual_range?: VisualRange }>,
+  tiles: CaptureTile[],
+  sections: ExtractedSection[] = []
+): WireframeBlock[] {
+  const total = getTilesHeight(tiles);
+  const toPx = (tileNumber: number, y: number): number | null => {
+    const tile = tiles[tileNumber - 1];
+    if (!tile || !(y >= 0 && y <= 1000)) return null;
+    return getTilesHeight(tiles.slice(0, tileNumber - 1)) + (y / 1000) * tile.height;
+  };
+
+  const ranges = blocks.flatMap(({ visual_range: range }, position) => {
+    if (!range) return [];
+    const top = toPx(range.start_tile, range.start_y);
+    const bottom = toPx(range.end_tile, range.end_y);
+    if (top === null || bottom === null || bottom - top < MIN_VISUAL_BLOCK_PX) return [];
+    // Pelo centro, um bloco contido em outro também conta como fora de ordem
+    return [{ position, value: (top + bottom) / 2, top, bottom }];
+  });
+  const validPositions = findOrderedPositions(ranges);
+  const valid = ranges.filter(({ position }) => validPositions.has(position));
+
+  // Blocos seguidos compartilham o limite, sem vão nem sobreposição
+  valid.slice(1).forEach((current, i) => {
+    const previous = valid[i];
+    const boundary = (current.top + previous.bottom) / 2;
+    if (
+      current.position === previous.position + 1 &&
+      Math.abs(current.top - previous.bottom) <= MAX_BOUNDARY_ERROR_PX &&
+      boundary > previous.top &&
+      boundary < current.bottom
+    ) {
+      previous.bottom = boundary;
+      current.top = boundary;
+    }
+  });
+
+  const edges = sections.flatMap((s) => [
+    (s.topPct / 100) * total,
+    ((s.topPct + s.heightPct) / 100) * total,
+  ]);
+  const snap = (value: number) => {
+    const nearest = edges.reduce(
+      (best, edge) => (Math.abs(edge - value) < Math.abs(best - value) ? edge : best),
+      Number.POSITIVE_INFINITY
+    );
+    return Math.abs(nearest - value) <= SNAP_DISTANCE_PX ? nearest : value;
+  };
+  const toPct = (px: number) => Number(((px / total) * 100).toFixed(2));
+
+  return blocks.map((source, position) => {
+    const block = { ...source };
+    delete block.visual_range;
+    const range = valid.find((item) => item.position === position);
+    if (!range) return block;
+
+    const top = snap(range.top);
+    const bottom = snap(range.bottom);
+    const isSnapped = bottom - top >= MIN_VISUAL_BLOCK_PX;
+    const finalTop = isSnapped ? top : range.top;
+    const finalBottom = isSnapped ? bottom : range.bottom;
+    return {
+      ...block,
+      visual_top_pct: toPct(finalTop),
+      visual_height_pct: toPct(finalBottom - finalTop),
+    };
+  });
+}
+
 /**
  * Mantém só índices existentes e em ordem vertical. Em caso de conflito, preserva a
  * maior sequência coerente para que um único índice errado não descarte os demais.
@@ -223,21 +324,7 @@ export function validateDomSectionIndexes(
       : []
   );
 
-  const chains: number[][] = [];
-  candidates.forEach((candidate, i) => {
-    let best: number[] = [];
-    for (let j = 0; j < i; j += 1) {
-      if (candidates[j].value <= candidate.value && chains[j].length > best.length) {
-        best = chains[j];
-      }
-    }
-    chains.push([...best, candidate.position]);
-  });
-  const longest = chains.reduce<number[]>(
-    (acc, chain) => (chain.length > acc.length ? chain : acc),
-    []
-  );
-  const validPositions = new Set(longest);
+  const validPositions = findOrderedPositions(candidates);
 
   return blocks.map((block, position) => ({
     ...block,
@@ -491,11 +578,13 @@ export function removeEmptyActions<
     ...result,
     visual_dna: {
       ...result.visual_dna,
-      improvement_actions: result.visual_dna.improvement_actions?.filter(isActionable),
+      improvement_actions: result.visual_dna.improvement_actions?.filter((action) =>
+        isActionable(getActionText(action))
+      ),
     },
     ux_audit: {
       ...result.ux_audit,
-      quick_wins: result.ux_audit.quick_wins.filter(isActionable),
+      quick_wins: result.ux_audit.quick_wins.filter((win) => isActionable(getActionText(win))),
       score_details: details && {
         hierarchy: clean(details.hierarchy),
         contrast: clean(details.contrast),
@@ -612,11 +701,13 @@ export function removeContradictedContrast<
     ...result,
     visual_dna: {
       ...result.visual_dna,
-      improvement_actions: result.visual_dna.improvement_actions?.filter(isValid),
+      improvement_actions: result.visual_dna.improvement_actions?.filter((action) =>
+        isValid(getActionText(action))
+      ),
     },
     ux_audit: {
       ...result.ux_audit,
-      quick_wins: result.ux_audit.quick_wins.filter(isValid),
+      quick_wins: result.ux_audit.quick_wins.filter((win) => isValid(getActionText(win))),
       score_details: details && {
         hierarchy: clean(details.hierarchy),
         contrast: clean(details.contrast),

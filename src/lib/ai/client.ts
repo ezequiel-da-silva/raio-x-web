@@ -23,12 +23,14 @@ import {
 import {
   hasVisibleContent,
   injectLogoUrl,
+  locateBlocksVisually,
   removeEmptyActions,
   removeContradictedContrast,
   repairRedesignPart,
   stabilizeVisualDna,
   validateDomSectionIndexes,
 } from "./postprocess";
+import type { CaptureTile } from "@/lib/capture/tiles";
 import type { AccessibilityReport } from "@/lib/scraper/browser";
 
 const PRIMARY_GEMINI_MODEL =
@@ -119,8 +121,8 @@ export type SupportedImageMimeType = "image/jpeg" | "image/png" | "image/webp";
 export interface AnalyzeWithGeminiInput extends BuildUserPromptInput {
   screenshotBase64: string;
   screenshotMimeType?: SupportedImageMimeType;
-  fullPageScreenshotBase64?: string;
-  pageSections?: string[];
+  /** Página inteira em faixas; ausente no modo Rápida e no envio de print. */
+  captureTiles?: CaptureTile[];
   /** Usado só no pós-processamento; não vai para o prompt. */
   accessibility?: AccessibilityReport;
   /** Instante (epoch ms) em que as chamadas ao modelo devem terminar. */
@@ -279,21 +281,17 @@ function toRedesignPartError(
 
 function buildImageParts(input: AnalyzeWithGeminiInput, textPrompt: string): GeminiPart[] {
   const parts: GeminiPart[] = [];
-  const hasSections = Boolean(input.pageSections && input.pageSections.length > 0);
+  const tiles = input.captureTiles ?? [];
 
-  if (hasSections && input.pageSections) {
-    input.pageSections.forEach((sectionBase64, idx) => {
-      const startY = idx * 1200;
-      const endY = (idx + 1) * 1200;
+  if (tiles.length > 0) {
+    let startY = 0;
+    tiles.forEach((tile, idx) => {
+      const endY = startY + tile.height;
       parts.push({
-        text: `Seção ${idx + 1} de ${input.pageSections!.length} (faixa vertical ${startY}px–${endY}px):`,
+        text: `Faixa ${idx + 1} de ${tiles.length} (y de ${startY}px a ${endY}px da página):`,
       });
-      parts.push({
-        inlineData: {
-          mimeType: "image/jpeg",
-          data: sectionBase64,
-        },
-      });
+      parts.push({ inlineData: { mimeType: "image/jpeg", data: tile.data } });
+      startY = endY;
     });
   } else {
     parts.push({
@@ -302,15 +300,6 @@ function buildImageParts(input: AnalyzeWithGeminiInput, textPrompt: string): Gem
         data: input.screenshotBase64,
       },
     });
-
-    if (input.fullPageScreenshotBase64) {
-      parts.push({
-        inlineData: {
-          mimeType: "image/jpeg",
-          data: input.fullPageScreenshotBase64,
-        },
-      });
-    }
   }
 
   parts.push({ text: textPrompt });
@@ -573,13 +562,11 @@ async function runGeminiChain({
 export async function analyzeWithGemini(
   input: AnalyzeWithGeminiInput
 ): Promise<AnalyzeWithGeminiResponse> {
-  const hasSections = Boolean(input.pageSections && input.pageSections.length > 0);
-  const isFullAnalysis = Boolean(input.fullPageScreenshotBase64 || hasSections);
+  const tileCount = input.captureTiles?.length ?? 0;
 
   const userPrompt = buildUserPrompt({
     ...input,
-    hasFullPageScreenshot: isFullAnalysis,
-    pageSectionCount: input.pageSections?.length ?? 0,
+    tileCount,
     domSections: input.pageAssets?.sections,
   });
 
@@ -592,7 +579,7 @@ export async function analyzeWithGemini(
     systemInstruction: SYSTEM_PROMPT,
     responseMimeType: "application/json",
     responseJsonSchema,
-    maxOutputTokens: isFullAnalysis ? 6144 : undefined,
+    maxOutputTokens: tileCount > 0 ? 6144 : undefined,
     deadlineAt: input.deadlineAt,
     onFallback: input.onFallback,
   });
@@ -643,8 +630,7 @@ export async function analyzeStructuralWithGemini(
     ...input,
     pageAssets: undefined,
     domSections: input.pageAssets?.sections,
-    hasFullPageScreenshot: true,
-    pageSectionCount: input.pageSections?.length ?? 0,
+    tileCount: input.captureTiles?.length ?? 0,
   });
 
   const parts = buildImageParts(input, userPrompt);
@@ -656,7 +642,7 @@ export async function analyzeStructuralWithGemini(
     systemInstruction: STRUCTURAL_SYSTEM_PROMPT,
     responseMimeType: "application/json",
     responseJsonSchema,
-    maxOutputTokens: 4096,
+    maxOutputTokens: 6144,
     deadlineAt: input.deadlineAt,
     onFallback: input.onFallback,
   });
@@ -675,7 +661,16 @@ export async function analyzeStructuralWithGemini(
   }
 
   try {
-    const result = refineAnalysis(StructuralAnalysisSchema.parse(parsedJson), input);
+    const parsed = StructuralAnalysisSchema.parse(parsedJson);
+    const located: StructuralAnalysisResult = {
+      ...parsed,
+      wireframe_blocks: locateBlocksVisually(
+        parsed.wireframe_blocks,
+        input.captureTiles ?? [],
+        input.pageAssets?.sections
+      ),
+    };
+    const result = refineAnalysis(located, input);
     return { result, modelUsed, durationMs };
   } catch (err) {
     console.error("[Gemini:structural] Erro de validação Zod na resposta", {

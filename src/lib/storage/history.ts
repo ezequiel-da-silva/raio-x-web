@@ -1,4 +1,5 @@
 import type { AnalysisResult, ConsolidatedBlueprint } from "@/lib/ai/schema";
+import type { CaptureTile } from "@/lib/capture/tiles";
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
 import type {
   AccessibilityReport,
@@ -16,6 +17,9 @@ export interface SavedAnalysis {
   mode: SavedAnalysisMode;
   screenshot: string;
   mimeType?: string;
+  captureTiles?: CaptureTile[];
+  mobileTiles?: CaptureTile[];
+  /** Imagens únicas das análises salvas antes das faixas. */
   fullPageScreenshot?: string;
   mobileScreenshot?: string;
   assets?: PageAssets;

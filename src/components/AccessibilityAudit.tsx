@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Accessibility, Check, Copy, LocateFixed } from "lucide-react";
+import { Accessibility, Check, Copy } from "lucide-react";
+import { FocusSectionButton } from "@/components/FocusSectionButton";
 import { ACCESSIBILITY_RULE_LABELS } from "@/lib/analyzer/accessibility";
 import type { WireframeBlock } from "@/lib/ai/schema";
 import type { AccessibilityReport } from "@/lib/scraper/browser";
@@ -41,6 +42,10 @@ export function AccessibilityAudit({
       // Fallback silencioso caso clipboard esteja bloqueado
     }
   };
+
+  // Com uma só severidade, o filtro repetiria a mesma lista ou mostraria uma opção vazia
+  const canFilter = Boolean(report && report.critical_count > 0 && report.warning_count > 0);
+  if (!canFilter && filter !== "all") setFilter("all");
 
   const filters: { value: SeverityFilter; label: string; count: number }[] = report
     ? [
@@ -106,7 +111,7 @@ export function AccessibilityAudit({
         </p>
       ) : (
         <>
-          {report.total_issues > 0 && (
+          {canFilter && (
             <div
               role="group"
               aria-label="Filtrar problemas por severidade"
@@ -163,14 +168,10 @@ export function AccessibilityAudit({
                         <span className="text-zinc-400">{issue.occurrences} ocorrências</span>
                       )}
                       {blockIndex !== -1 && onFocusWireframeSection && (
-                        <button
-                          type="button"
+                        <FocusSectionButton
                           onClick={() => onFocusWireframeSection(blockIndex)}
-                          className="min-h-10 md:min-h-0 ml-auto inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 font-medium text-indigo-300 transition hover:bg-indigo-500/20 hover:text-indigo-200 cursor-pointer"
-                        >
-                          <LocateFixed className="h-3 w-3" />
-                          Ver na página
-                        </button>
+                          className="ml-auto"
+                        />
                       )}
                     </div>
 

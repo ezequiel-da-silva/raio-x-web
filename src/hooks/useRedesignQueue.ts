@@ -79,7 +79,7 @@ async function requestPart(
   signal: AbortSignal
 ): Promise<PartOutcome> {
   const { request, bands } = buildPartRequest(result, partIndex, source);
-  const crop = await cropCapture(source.fullPageScreenshot, bands);
+  const crop = await cropCapture(source.tiles, bands);
   if (signal.aborted) return { ok: false, code: "ABORTED" };
 
   const controller = new AbortController();

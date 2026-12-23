@@ -1,4 +1,5 @@
-import type { Browser } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
+import { getTilesHeight, planTiles, type CaptureTile } from "@/lib/capture/tiles";
 import {
   hideOverlaysBeforeScreenshot,
   sanitizeDomInPage,
@@ -62,6 +63,8 @@ export interface CaptureInfo {
   capturedPct: number;
   capturedHeight: number;
   totalHeight: number;
+  /** Presente só quando a captura Mobile não chegou ao fim da página. */
+  mobileCapturedPct?: number;
 }
 
 export type AccessibilityRule =
@@ -104,9 +107,8 @@ export interface ScrapeResult {
   finalUrl: string;
   title: string;
   screenshotBase64: string;
-  fullPageScreenshotBase64?: string;
-  pageSections?: string[];
-  mobileScreenshotBase64?: string;
+  captureTiles?: CaptureTile[];
+  mobileTiles?: CaptureTile[];
   assets?: PageAssets;
   captureInfo?: CaptureInfo;
   accessibility?: AccessibilityReport;
@@ -121,6 +123,15 @@ export interface ScrapeResult {
 const NAVIGATION_TIMEOUT_MS = 30_000;
 const NETWORK_IDLE_CAP_MS = 1_500;
 const VIEWPORT = { width: 1440, height: 900 };
+const MOBILE_VIEWPORT = { width: 390, height: 844 };
+
+// Teto da captura no modo Completa, para sobrar tempo para a IA dentro dos 60s da Vercel
+const CAPTURE_BUDGET_MS = 20_000;
+// Parte do teto reservada para ler o DOM e capturar o Mobile
+const AFTER_DESKTOP_RESERVE_MS = 4_000;
+// Um site lento para abrir ainda tem este tempo para rolar e capturar
+const MIN_DESKTOP_CAPTURE_MS = 5_000;
+const MAX_DOM_SECTIONS = 24;
 
 const BLOCKED_TRACKER_PATTERNS = [
   "google-analytics.com",
@@ -392,12 +403,91 @@ async function launchBrowser(): Promise<Browser> {
   }
 }
 
+function getPageHeight(page: Page): Promise<number> {
+  return page.evaluate(() =>
+    Math.max(
+      document.body?.scrollHeight || 0,
+      document.documentElement?.scrollHeight || 0
+    )
+  );
+}
+
+function getCapturedPct(captured: number, total: number): number {
+  return Math.min(100, Math.max(1, Math.round((captured / Math.max(1, total)) * 100)));
+}
+
+/** Rola até o fim, acompanhando páginas que crescem, e volta ao topo. Devolve a altura alcançada. */
+async function scrollThroughPage(
+  page: Page,
+  { deadline, stepDelayMs }: { deadline: number; stepDelayMs: number }
+): Promise<number> {
+  const viewportHeight = page.viewportSize()?.height ?? VIEWPORT.height;
+  let pageHeight = await getPageHeight(page);
+  const step = Math.min(1_500, Math.max(viewportHeight, Math.round(pageHeight / 25)));
+  let reached = viewportHeight;
+
+  while (reached < pageHeight && Date.now() < deadline) {
+    const top = reached;
+    pageHeight = await page.evaluate((y) => {
+      window.scrollTo({ top: y, behavior: "instant" });
+      return Math.max(
+        document.body?.scrollHeight || 0,
+        document.documentElement?.scrollHeight || 0
+      );
+    }, top);
+    await page.waitForTimeout(stepDelayMs);
+    reached = top + step;
+    if (reached >= pageHeight) {
+      // Tempo para o final da página terminar de carregar e, talvez, crescer
+      await page.waitForTimeout(stepDelayMs);
+      pageHeight = await getPageHeight(page);
+    }
+  }
+
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+  return reached >= pageHeight ? Number.POSITIVE_INFINITY : reached;
+}
+
+/**
+ * Fotografa a página em faixas, sem depender de uma imagem única (o Chromium falha acima de
+ * ~16.384px). Para no prazo e devolve o que já foi capturado.
+ */
+async function captureInTiles(
+  page: Page,
+  options: { width: number; pageHeight: number; quality: number; deadline: number }
+): Promise<CaptureTile[]> {
+  const tiles: CaptureTile[] = [];
+  for (const { y, height } of planTiles(options.pageHeight)) {
+    const remainingMs = options.deadline - Date.now();
+    if (tiles.length > 0 && remainingMs < 300) break;
+    try {
+      const buffer = await page.screenshot({
+        type: "jpeg",
+        quality: options.quality,
+        scale: "css",
+        // Leva as animações ao estado final; sem isso, blocos com efeito de entrada somem
+        animations: "disabled",
+        fullPage: true,
+        clip: { x: 0, y, width: options.width, height },
+        timeout: Math.max(tiles.length > 0 ? 300 : 3_000, remainingMs),
+      });
+      tiles.push({ data: buffer.toString("base64"), height });
+    } catch (err) {
+      const reason = sanitizePlaywrightError(err instanceof Error ? err.message : String(err));
+      console.warn(`[Scraper] Captura interrompida em ${y}px: ${reason}`);
+      break;
+    }
+  }
+  return tiles;
+}
+
 export async function scrapePage(
   rawUrl: string,
   mode: AnalysisMode = "fold",
   onProgress?: (message: string) => void
 ): Promise<ScrapeResult> {
   const url = normalizeTargetUrl(rawUrl);
+  const captureDeadline = Date.now() + CAPTURE_BUDGET_MS;
 
   const browser = await launchBrowser();
 
@@ -406,6 +496,7 @@ export async function scrapePage(
       viewport: VIEWPORT,
       deviceScaleFactor: 1,
       locale: "pt-BR",
+      reducedMotion: "reduce",
       extraHTTPHeaders: {
         "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8",
       },
@@ -481,7 +572,7 @@ export async function scrapePage(
     await page.waitForTimeout(250);
     onProgress?.(
       mode === "full"
-        ? "Página carregada e overlays removidos — capturando faixas Desktop (1440px)..."
+        ? "Página carregada e overlays removidos — capturando a página inteira (1440px)..."
         : "Página carregada e overlays removidos — capturando tela Desktop (1440×900)..."
     );
 
@@ -489,140 +580,61 @@ export async function scrapePage(
     const screenshotBuffer = await page.screenshot({
       type: "jpeg",
       quality: 80,
+      animations: "disabled",
       fullPage: false,
     });
     const screenshotBase64 = screenshotBuffer.toString("base64");
 
-    // 2b. No modo "full", faz auto-scroll suave até 6000px para lazy-loading, captura visão completa e até 5 faixas (chunks) de 1440×1200
-    let fullPageScreenshotBase64: string | undefined;
-    let pageSections: string[] | undefined;
-    let mobileScreenshotBase64: string | undefined;
+    // 2b. No modo "full", rola a página para disparar o lazy-loading e a captura em faixas
+    let captureTiles: CaptureTile[] | undefined;
+    let mobileTiles: CaptureTile[] | undefined;
     let captureHeight = VIEWPORT.height;
     let captureInfo: CaptureInfo | undefined;
 
     if (mode === "full") {
-      const maxFullHeight = 6000;
-      const scrollStep = 900;
-
-      const totalHeight = await page.evaluate(() => {
-        return Math.max(
-          document.body?.scrollHeight || 0,
-          document.documentElement?.scrollHeight || 0
-        );
+      const desktopDeadline = Math.max(
+        captureDeadline - AFTER_DESKTOP_RESERVE_MS,
+        Date.now() + MIN_DESKTOP_CAPTURE_MS
+      );
+      const scrollDeadline = Date.now() + (desktopDeadline - Date.now()) * 0.45;
+      const reachedHeight = await scrollThroughPage(page, {
+        deadline: scrollDeadline,
+        stepDelayMs: 130,
       });
 
-      const targetScrollMax = Math.min(totalHeight, maxFullHeight);
-      let lastScrolledY = 0;
-      let prevDocHeight = totalHeight;
-      let stableSteps = 0;
-      for (let y = scrollStep; y < targetScrollMax; y += scrollStep) {
-        const currentDocHeight = await page.evaluate((pos) => {
-          window.scrollTo({ top: pos, behavior: "instant" });
-          return Math.max(
-            document.body?.scrollHeight || 0,
-            document.documentElement?.scrollHeight || 0
-          );
-        }, y);
-        lastScrolledY = y;
-        await page.waitForTimeout(130);
-        if (currentDocHeight === prevDocHeight && y >= targetScrollMax - scrollStep) {
-          stableSteps += 1;
-          if (stableSteps >= 2) break;
-        } else {
-          stableSteps = 0;
-          prevDocHeight = currentDocHeight;
-        }
-      }
-
-      // Garante um passo final até targetScrollMax quando a página ultrapassa a primeira dobra
-      if (targetScrollMax > VIEWPORT.height && lastScrolledY < targetScrollMax) {
-        await page.evaluate((pos) => {
-          window.scrollTo({ top: pos, behavior: "instant" });
-        }, targetScrollMax);
-        await page.waitForTimeout(180);
-      }
-
-      // Retorna ao topo e limpa novamente possíveis popups/banners que abriram no scroll
-      await page.evaluate(() => {
-        window.scrollTo({ top: 0, behavior: "instant" });
-      });
+      // Limpa de novo popups e banners que abriram durante a rolagem
       await page.evaluate(hideOverlaysBeforeScreenshot);
       await page.waitForTimeout(150);
 
-      const finalHeight = await page.evaluate(() => {
-        return Math.max(
-          document.body?.scrollHeight || 0,
-          document.documentElement?.scrollHeight || 0
-        );
+      const totalHeight = Math.max(VIEWPORT.height, await getPageHeight(page));
+      // O que a rolagem não alcançou pode ter conteúdo ainda não carregado
+      const targetHeight = Math.max(VIEWPORT.height, Math.min(totalHeight, reachedHeight));
+      captureTiles = await captureInTiles(page, {
+        width: VIEWPORT.width,
+        pageHeight: targetHeight,
+        quality: 50,
+        deadline: desktopDeadline,
       });
+      if (captureTiles.length === 0) {
+        throw new Error("Timeout ao capturar a página.");
+      }
 
-      const clipHeight = Math.max(
-        VIEWPORT.height,
-        Math.min(finalHeight, maxFullHeight)
-      );
-      captureHeight = clipHeight;
-      const isPartialCapture = finalHeight > clipHeight + 40;
-      const capturedPct = Math.min(
-        100,
-        Math.max(1, Math.round((clipHeight / Math.max(1, finalHeight)) * 100))
-      );
+      captureHeight = getTilesHeight(captureTiles);
+      const isPartialCapture = totalHeight > captureHeight + 40;
       captureInfo = {
         isPartialCapture,
-        capturedPct,
-        capturedHeight: clipHeight,
-        totalHeight: finalHeight,
+        capturedPct: getCapturedPct(captureHeight, totalHeight),
+        capturedHeight: captureHeight,
+        totalHeight,
       };
-
-      const fullBuffer = await page.screenshot({
-        type: "jpeg",
-        quality: 50,
-        fullPage: true,
-        clip: {
-          x: 0,
-          y: 0,
-          width: VIEWPORT.width,
-          height: clipHeight,
-        },
-      });
-      fullPageScreenshotBase64 = fullBuffer.toString("base64");
-
-      // Captura até 5 faixas verticais (chunks) de 1440×1200 para leitura nítida no Gemini
-      const chunkHeight = 1200;
-      const maxChunks = 5;
-      const sections: string[] = [];
-      for (let i = 0; i < maxChunks; i += 1) {
-        const y = i * chunkHeight;
-        if (y >= clipHeight) break;
-        const h = Math.min(chunkHeight, clipHeight - y);
-        if (h < 200 && i > 0) break;
-
-        const chunkBuffer = await page.screenshot({
-          type: "jpeg",
-          quality: 45,
-          scale: "css",
-          fullPage: true,
-          clip: {
-            x: 0,
-            y,
-            width: VIEWPORT.width,
-            height: h,
-          },
-        });
-        sections.push(chunkBuffer.toString("base64"));
-      }
-      if (sections.length > 0) {
-        pageSections = sections;
-      }
-      onProgress?.(
-        `Faixas Desktop (1440px · ${sections.length} blocos) capturadas — extraindo DOM e visão Mobile (390px)...`
-      );
+      onProgress?.("Página Desktop (1440px) capturada — extraindo DOM e visão Mobile (390px)...");
     } else {
       onProgress?.("Captura Desktop (1440×900) concluída — extraindo DOM e fontes...");
     }
 
     // 3. Coleta fontes carregadas e árvore leve de elementos visíveis com computedStyle
     const maxNodesLimit = mode === "full" ? 280 : 200;
-    const maxHeightScanLimit = mode === "full" ? 6000 : 2600;
+    const maxHeightScanLimit = mode === "full" ? captureHeight : 2600;
 
     const { domTree, loadedFonts, title, pageBackground } = await page.evaluate(
       ({ maxNodes, maxHeightScan }) => {
@@ -737,7 +749,7 @@ export async function scrapePage(
 
         if (rect.top <= foldHeight) {
           aboveFoldNodes.push(summary);
-        } else if (belowFoldNodes.length < maxNodes * 4) {
+        } else if (belowFoldNodes.length < maxNodes * 12) {
           belowFoldNodes.push(summary);
         }
       }
@@ -780,7 +792,7 @@ export async function scrapePage(
 
     // 3a. Extração de ativos reais da página (logo principal, seções reais com topPct/heightPct e até 4 imagens por seção)
     const assets: PageAssets = await page.evaluate(
-      ({ targetCaptureHeight }) => {
+      ({ targetCaptureHeight, maxSections }) => {
         const scrollY = window.scrollY || 0;
         const safeCaptureHeight = Math.max(1, targetCaptureHeight);
 
@@ -1000,7 +1012,14 @@ export async function scrapePage(
           return imgs.slice(0, 4);
         };
 
-        const sections: ExtractedSection[] = visibleCandidates.slice(0, 14).map((el, idx) => {
+        // Acima do limite, descarta as seções finais, mas nunca o rodapé
+        const lastCandidate = visibleCandidates[visibleCandidates.length - 1];
+        const selected =
+          visibleCandidates.length > maxSections && lastCandidate.tagName === "FOOTER"
+            ? [...visibleCandidates.slice(0, maxSections - 1), lastCandidate]
+            : visibleCandidates.slice(0, maxSections);
+
+        const sections: ExtractedSection[] = selected.map((el, idx) => {
           const rect = el.getBoundingClientRect();
           const docTop = Math.max(0, rect.top + scrollY);
           const visibleBottom = Math.min(safeCaptureHeight, docTop + rect.height);
@@ -1043,7 +1062,7 @@ export async function scrapePage(
           captureHeight: safeCaptureHeight,
         };
       },
-      { targetCaptureHeight: captureHeight }
+      { targetCaptureHeight: captureHeight, maxSections: MAX_DOM_SECTIONS }
     );
 
     // 3a-2. Auditoria WCAG determinística no layout Desktop; uma falha aqui não interrompe a análise
@@ -1061,39 +1080,35 @@ export async function scrapePage(
       console.warn("[Scraper] Auditoria de acessibilidade ignorada:", err);
     }
 
-    // 3b. No modo "full", captura screenshot Mobile real (390×844, altura até 3000px) para o comparador Mobile
-    if (mode === "full") {
+    // 3b. No modo "full", captura também o Mobile real, no tempo que sobrar
+    if (mode === "full" && Date.now() < captureDeadline) {
       try {
-        await page.setViewportSize({ width: 390, height: 844 });
-        await page.evaluate(() => {
-          window.scrollTo({ top: 0, behavior: "instant" });
-        });
+        await page.setViewportSize(MOBILE_VIEWPORT);
         await page.waitForTimeout(300);
+        await scrollThroughPage(page, {
+          deadline: Date.now() + (captureDeadline - Date.now()) * 0.3,
+          stepDelayMs: 50,
+        });
         await page.evaluate(hideOverlaysBeforeScreenshot);
 
-        const mobileHeight = await page.evaluate(() => {
-          return Math.max(
-            document.body?.scrollHeight || 0,
-            document.documentElement?.scrollHeight || 0
-          );
+        const mobileHeight = Math.max(MOBILE_VIEWPORT.height, await getPageHeight(page));
+        const tiles = await captureInTiles(page, {
+          width: MOBILE_VIEWPORT.width,
+          pageHeight: mobileHeight,
+          quality: 60,
+          deadline: captureDeadline,
         });
-        const mobileClipHeight = Math.max(844, Math.min(mobileHeight, 3000));
-
-        const mobileBuffer = await page.screenshot({
-          type: "jpeg",
-          quality: 65,
-          fullPage: true,
-          clip: {
-            x: 0,
-            y: 0,
-            width: 390,
-            height: mobileClipHeight,
-          },
-        });
-        mobileScreenshotBase64 = mobileBuffer.toString("base64");
+        if (tiles.length > 0) {
+          mobileTiles = tiles;
+          const capturedHeight = getTilesHeight(tiles);
+          if (captureInfo && mobileHeight > capturedHeight + 40) {
+            captureInfo.mobileCapturedPct = getCapturedPct(capturedHeight, mobileHeight);
+          }
+        }
         onProgress?.("Visão Mobile (390px) e DOM capturados — calculando DNA Visual...");
-      } catch {
-        // Fallback gracioso: se falhar captura mobile, o comparador usa o fallback rotulado
+      } catch (err) {
+        // Sem captura Mobile, o comparador usa a Desktop com um rótulo
+        console.warn("[Scraper] Captura Mobile ignorada:", err);
       }
     }
 
@@ -1107,9 +1122,8 @@ export async function scrapePage(
       finalUrl,
       title,
       screenshotBase64,
-      fullPageScreenshotBase64,
-      pageSections,
-      mobileScreenshotBase64,
+      captureTiles,
+      mobileTiles,
       assets,
       captureInfo,
       accessibility,

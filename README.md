@@ -6,14 +6,14 @@ Auditoria de UX, UI, acessibilidade e proposta de redesign com IA a partir de qu
 
 - **Auditoria UX e Acessibilidade (WCAG):** avalia hierarquia, contraste e clareza com IA, além de rodar verificações locais de contraste, textos alternativos, headings, nomes acessíveis e tamanho de alvos de toque, com sugestões de microcopy e melhorias rápidas.
 - **DNA Visual:** extrai paleta semântica, fontes, escala tipográfica, cantos arredondados (`border-radius`) e snippets prontos para Tailwind CSS e variáveis CSS.
-- **Wireframe Estrutural:** mapeia as seções da página com coordenadas reais do DOM, visão dividida com pinos interativos e link direto da auditoria para a seção correspondente.
+- **Wireframe Estrutural:** mapeia as seções da página com coordenadas reais do DOM (ou a posição vista pela IA, quando o código da página não separa as seções), visão dividida com pinos interativos e link direto da auditoria para a seção correspondente.
 - **Redesign Interativo (Desktop e Mobile):** gera uma proposta em HTML + Tailwind CSS com comparador Antes/Depois (Cortina e Lado a Lado), simulador de daltonismo, zona do polegar no celular e exportação do código.
 - **Histórico, Comparação e Blueprint:** salva análises localmente no navegador (IndexedDB), permite comparar dois sites lado a lado e gerar um Blueprint Consolidado (A + B) exportável em Markdown.
 
 ## Modos de análise
 
 - **Rápida (Topo da página):** captura a primeira tela (`1440×900`) e gera auditoria, DNA Visual, Wireframe e Redesign em uma única chamada.
-- **Completa (Página inteira):** captura até `6000px` no Desktop e a visão Mobile (`390px`), libera imediatamente DNA Visual, Wireframe e Auditoria UX, e gera o Redesign em partes de até 2 seções por vez — com salvamento incremental, pausa automática no limite por minuto do Gemini e botão **"Continuar a partir daqui"**.
+- **Completa (Página inteira):** captura a página do topo ao rodapé no Desktop (`1440px`) e no Mobile (`390px`), sem limite fixo de altura e com até ~20s de captura (se o tempo acabar, a tela mostra **"Captura parcial"** com a porcentagem real), libera imediatamente DNA Visual, Wireframe e Auditoria UX, e gera o Redesign em partes de até 2 seções por vez — com salvamento incremental, pausa automática no limite por minuto do Gemini e botão **"Continuar a partir daqui"**.
 - **Enviar print:** analisa uma imagem enviada manualmente (PNG, JPEG ou WebP até 5 MB), útil para páginas atrás de login ou bloqueio anti-bot.
 
 ## Como rodar localmente

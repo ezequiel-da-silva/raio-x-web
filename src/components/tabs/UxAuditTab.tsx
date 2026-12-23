@@ -5,7 +5,6 @@ import {
   Sparkles,
   MessageSquareText,
   ArrowRight,
-  LocateFixed,
   Zap,
 } from "lucide-react";
 import type {
@@ -14,6 +13,8 @@ import type {
   WireframeBlock,
 } from "@/lib/ai/schema";
 import type { AccessibilityReport } from "@/lib/scraper/browser";
+import { getActionSectionIndex, getActionText } from "@/lib/ai/actions";
+import { FocusSectionButton } from "@/components/FocusSectionButton";
 import { AccessibilityAudit } from "@/components/AccessibilityAudit";
 
 interface UxAuditTabProps {
@@ -82,19 +83,6 @@ function getScoreStyle(score: number) {
     badge: "bg-rose-500/15 text-rose-300 border-rose-500/30",
     label: "Crítico",
   };
-}
-
-function FocusSectionButton({ onClick }: { onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="min-h-10 md:min-h-0 inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-xs font-medium text-indigo-300 transition hover:bg-indigo-500/20 hover:text-indigo-200 cursor-pointer"
-    >
-      <LocateFixed className="h-3 w-3" />
-      Ver na página
-    </button>
-  );
 }
 
 export function UxAuditTab({
@@ -240,17 +228,25 @@ export function UxAuditTab({
           </p>
         )}
         <ol className="space-y-3">
-          {uxAudit.quick_wins.map((win, idx) => (
-            <li
-              key={idx}
-              className="flex items-start gap-3 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-4"
-            >
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-500/20 font-mono text-xs font-bold text-indigo-300">
-                {idx + 1}
-              </span>
-              <p className="text-sm leading-relaxed text-zinc-200">{win}</p>
-            </li>
-          ))}
+          {uxAudit.quick_wins.map((win, idx) => {
+            const sectionIndex = getActionSectionIndex(win, wireframeBlocks?.length ?? 0);
+            return (
+              <li
+                key={idx}
+                className="flex items-start gap-3 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-4"
+              >
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-500/20 font-mono text-xs font-bold text-indigo-300">
+                  {idx + 1}
+                </span>
+                <div className="flex min-w-0 flex-1 flex-col items-start gap-2 md:flex-row md:justify-between md:gap-4">
+                  <p className="text-sm leading-relaxed text-zinc-200">{getActionText(win)}</p>
+                  {sectionIndex !== null && onFocusWireframeSection && (
+                    <FocusSectionButton onClick={() => onFocusWireframeSection(sectionIndex)} />
+                  )}
+                </div>
+              </li>
+            );
+          })}
         </ol>
       </div>
 

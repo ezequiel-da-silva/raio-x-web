@@ -466,7 +466,7 @@ export function HistoryDrawer({
             type="button"
             disabled={selectedCompareIds.length !== 2}
             onClick={onStartCompare}
-            className="min-h-10 md:min-h-0 flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-xs font-semibold text-white shadow-sm shadow-indigo-500/30 transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+            className="min-h-10 md:min-h-0 flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-xs font-semibold text-white shadow-sm shadow-indigo-500/30 transition hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
           >
             <Columns2 className="h-4 w-4" />
             {selectedCompareIds.length === 2

@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { Check, Copy, Palette, Type, Gauge, Code2, ListChecks, Wrench } from "lucide-react";
-import type { AnalysisResult } from "@/lib/ai/schema";
+import { getActionSectionIndex, getActionText } from "@/lib/ai/actions";
+import type { AnalysisResult, WireframeBlock } from "@/lib/ai/schema";
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
 import {
   getBestTextColor,
@@ -10,6 +11,7 @@ import {
   getWcagLevel,
   normalizeHex,
 } from "@/utils/color";
+import { FocusSectionButton } from "@/components/FocusSectionButton";
 import { VisionFilterDefs, VisionModeSelect } from "@/components/VisionSimulator";
 import { getVisionFilter, type VisionMode } from "@/utils/colorBlindness";
 import { formatCodeSnippet } from "@/utils/formatCode";
@@ -17,6 +19,8 @@ import { formatCodeSnippet } from "@/utils/formatCode";
 interface VisualDnaTabProps {
   visualDna?: AnalysisResult["visual_dna"];
   deterministic?: DeterministicAnalysis | null;
+  wireframeBlocks?: WireframeBlock[];
+  onFocusWireframeSection?: (index: number) => void;
   isAiLoading?: boolean;
 }
 
@@ -37,6 +41,8 @@ function getScoreTone(score: number) {
 export function VisualDnaTab({
   visualDna,
   deterministic,
+  wireframeBlocks,
+  onFocusWireframeSection,
   isAiLoading,
 }: VisualDnaTabProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -157,16 +163,29 @@ export function VisualDnaTab({
                         <Wrench className="h-3.5 w-3.5 text-emerald-400" />
                         Como elevar a consistência
                       </div>
-                      <ul className="space-y-1.5">
-                        {visualDna.improvement_actions.map((action, idx) => (
-                          <li
-                            key={idx}
-                            className="flex items-start gap-2 text-xs leading-relaxed text-zinc-200"
-                          >
-                            <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
-                            <span>{action}</span>
-                          </li>
-                        ))}
+                      <ul className="space-y-2.5">
+                        {visualDna.improvement_actions.map((action, idx) => {
+                          const sectionIndex = getActionSectionIndex(
+                            action,
+                            wireframeBlocks?.length ?? 0
+                          );
+                          return (
+                            <li
+                              key={idx}
+                              className="flex items-start gap-2 text-xs leading-relaxed text-zinc-200"
+                            >
+                              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
+                              <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
+                                <span>{getActionText(action)}</span>
+                                {sectionIndex !== null && onFocusWireframeSection && (
+                                  <FocusSectionButton
+                                    onClick={() => onFocusWireframeSection(sectionIndex)}
+                                  />
+                                )}
+                              </div>
+                            </li>
+                          );
+                        })}
                       </ul>
                     </div>
                   )}

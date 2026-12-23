@@ -16,7 +16,27 @@ export const WireframeBlockSchema = z.object({
   purpose: z.string().min(1),
   relative_height: RelativeHeightSchema,
   dom_section_index: z.number().int().nullable().optional(),
+  /** Posição vista pela IA, já validada, na mesma escala de `ExtractedSection`. */
+  visual_top_pct: z.number().min(0).max(100).optional(),
+  visual_height_pct: z.number().min(0).max(100).optional(),
 });
+
+/** Início e fim do bloco nas faixas da captura; `*_y` vai de 0 (topo da faixa) a 1000 (base). */
+export const VisualRangeSchema = z.object({
+  start_tile: z.number(),
+  start_y: z.number(),
+  end_tile: z.number(),
+  end_y: z.number(),
+});
+
+/** Ação que pode apontar para um bloco do wireframe (índice 0-based). */
+export const ActionItemSchema = z.object({
+  text: z.string().min(1),
+  section_index: z.number().int().min(0).optional(),
+});
+
+// Análises antigas do Histórico guardam só o texto
+const StoredActionSchema = z.union([z.string().min(1), ActionItemSchema]);
 
 export const MicrocopySuggestionSchema = z.object({
   element: z.string().min(1),
@@ -48,7 +68,7 @@ export const AnalysisResultSchema = z.object({
     consistency_score: z.number().min(0).max(100),
     consistency_summary: z.string().min(1),
     score_reasons: z.array(z.string().min(1)).max(4).optional(),
-    improvement_actions: z.array(z.string().min(1)).max(3).optional(),
+    improvement_actions: z.array(StoredActionSchema).max(3).optional(),
     palette: z.object({
       primary: z.string().min(4),
       secondary: z.string().min(4),
@@ -73,7 +93,7 @@ export const AnalysisResultSchema = z.object({
         clarity: ScoreDetailSchema,
       })
       .optional(),
-    quick_wins: z.array(z.string().min(1)).max(3),
+    quick_wins: z.array(StoredActionSchema).max(3),
     microcopy_suggestions: z.array(MicrocopySuggestionSchema).max(5),
   }),
   redesign_hero: z.object({
@@ -83,12 +103,32 @@ export const AnalysisResultSchema = z.object({
   redesign_parts: z.array(RedesignPartSchema).optional(),
 });
 
-/** Schema enviado ao Gemini: as partes são controladas pelo navegador, não pela IA. */
-export const GeminiAnalysisSchema = AnalysisResultSchema.omit({ redesign_parts: true });
+const GeminiWireframeBlockSchema = WireframeBlockSchema.omit({
+  visual_top_pct: true,
+  visual_height_pct: true,
+});
 
+/**
+ * Schema enviado ao Gemini: sem as partes, controladas pelo navegador, e só com o formato
+ * atual das ações.
+ */
+export const GeminiAnalysisSchema = AnalysisResultSchema.omit({ redesign_parts: true }).extend({
+  visual_dna: AnalysisResultSchema.shape.visual_dna.extend({
+    improvement_actions: z.array(ActionItemSchema).max(3).optional(),
+  }),
+  wireframe_blocks: z.array(GeminiWireframeBlockSchema).min(1),
+  ux_audit: AnalysisResultSchema.shape.ux_audit.extend({
+    quick_wins: z.array(ActionItemSchema).max(3),
+  }),
+});
+
+/** Schema da análise estrutural (Completa), em que a IA também informa a posição dos blocos. */
 export const StructuralAnalysisSchema = GeminiAnalysisSchema.omit({
   redesign_hero: true,
 }).extend({
+  wireframe_blocks: z
+    .array(GeminiWireframeBlockSchema.extend({ visual_range: VisualRangeSchema.optional() }))
+    .min(1),
   redesign_hero: z.object({
     design_rationale: z.string().min(1),
   }),
@@ -184,7 +224,14 @@ export const ConsolidatedBlueprintSchema = z.object({
 export type AnalysisResult = z.infer<typeof AnalysisResultSchema>;
 export type RedesignPart = z.infer<typeof RedesignPartSchema>;
 export type RedesignPartRequest = z.infer<typeof RedesignPartRequestSchema>;
-export type StructuralAnalysisResult = z.infer<typeof StructuralAnalysisSchema>;
+export type StructuralAnalysisResult = Omit<
+  AnalysisResult,
+  "redesign_hero" | "redesign_parts"
+> & {
+  redesign_hero: { design_rationale: string };
+};
+export type ActionItem = z.infer<typeof ActionItemSchema>;
+export type VisualRange = z.infer<typeof VisualRangeSchema>;
 export type ConsolidatedBlueprint = z.infer<typeof ConsolidatedBlueprintSchema>;
 export type WireframeBlock = z.infer<typeof WireframeBlockSchema>;
 export type MicrocopySuggestion = z.infer<typeof MicrocopySuggestionSchema>;

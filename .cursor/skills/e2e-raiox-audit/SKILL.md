@@ -24,7 +24,7 @@ Não edite código da aplicação durante a auditoria. Apenas teste, colete evid
    - **DNA Visual**:
      - Verifique Termômetro de Consistência, blocos **Por que essa nota?** (`score_reasons`) e **Como elevar a consistência** (`improvement_actions`), paleta semântica e snippets Tailwind/CSS.
    - **Wireframe**:
-     - Verifique badge `Coordenadas DOM`, coluna esquerda sticky, pins numerados sobre a captura, clique em pin/card, atalho `Esc` e botão `Limpar`.
+     - Verifique badge `Coordenadas DOM` (ou `Posição vista pela IA`), coluna esquerda sticky, pins numerados sobre a captura, clique em pin/card, atalho `Esc` e botão `Limpar`.
    - **Auditoria UX**:
      - Verifique os 3 cards de score com **Por quê** e **Como melhorar** (`score_details`), Quick Wins e tabela de Microcopy.
      - Clique em **Ver na página** em uma sugestão de microcopy e confirme a troca automática para a aba `Wireframe` com foco/destaque na seção.

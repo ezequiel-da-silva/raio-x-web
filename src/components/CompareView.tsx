@@ -310,7 +310,7 @@ export function CompareView({ analysisA, analysisB, onBack }: CompareViewProps) 
             type="button"
             onClick={handleGenerateBlueprint}
             disabled={isGeneratingBlueprint}
-            className="min-h-10 md:min-h-0 inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2 text-xs font-semibold text-white shadow-md shadow-indigo-500/25 transition hover:bg-indigo-400 disabled:opacity-70 cursor-pointer"
+            className="min-h-10 md:min-h-0 inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2 text-xs font-semibold text-white shadow-md shadow-indigo-500/25 transition hover:bg-indigo-600 disabled:opacity-70 cursor-pointer"
           >
             {isGeneratingBlueprint ? (
               <>

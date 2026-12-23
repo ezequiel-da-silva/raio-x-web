@@ -15,6 +15,7 @@ import {
   Wand2,
 } from "lucide-react";
 import type { AnalysisResult } from "@/lib/ai/schema";
+import type { CaptureTile } from "@/lib/capture/tiles";
 import type { CaptureInfo } from "@/lib/scraper/browser";
 import type { RedesignQueueStatus } from "@/hooks/useRedesignQueue";
 import { getRedesignProgress } from "@/lib/redesign/parts";
@@ -24,8 +25,8 @@ import { formatCodeSnippet } from "@/utils/formatCode";
 
 interface RedesignTabProps {
   screenshotBase64?: string | null;
-  fullPageScreenshotBase64?: string | null;
-  mobileScreenshotBase64?: string | null;
+  captureTiles?: CaptureTile[];
+  mobileTiles?: CaptureTile[];
   screenshotMimeType?: string;
   captureInfo?: CaptureInfo;
   surfaceColor?: string;
@@ -123,8 +124,8 @@ function RedesignProgress({ progress, status, onStop, onContinue }: RedesignProg
 
 export function RedesignTab({
   screenshotBase64,
-  fullPageScreenshotBase64,
-  mobileScreenshotBase64,
+  captureTiles,
+  mobileTiles,
   screenshotMimeType = "image/jpeg",
   captureInfo,
   surfaceColor,
@@ -137,7 +138,7 @@ export function RedesignTab({
   onRetryRedesign,
 }: RedesignTabProps) {
   const [copied, setCopied] = useState(false);
-  const isFullMode = Boolean(fullPageScreenshotBase64);
+  const isFullMode = Boolean(captureTiles?.length);
   const redesignHero = result?.redesign_hero;
   const progressBar = result && isPartialAnalysis(result) && (
     <RedesignProgress
@@ -197,7 +198,7 @@ export function RedesignTab({
           <button
             type="button"
             onClick={onRetryRedesign}
-            className="min-h-10 md:min-h-0 inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-indigo-500/25 transition hover:bg-indigo-400 cursor-pointer"
+            className="min-h-10 md:min-h-0 inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-indigo-500/25 transition hover:bg-indigo-600 cursor-pointer"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             Tentar novamente
@@ -228,8 +229,8 @@ export function RedesignTab({
       {/* Comparador Interativo Antes / Depois + Preview Mobile */}
       <BeforeAfterSlider
         originalScreenshotBase64={screenshotBase64}
-        fullPageScreenshotBase64={fullPageScreenshotBase64}
-        mobileScreenshotBase64={mobileScreenshotBase64}
+        captureTiles={captureTiles}
+        mobileTiles={mobileTiles}
         originalScreenshotMimeType={screenshotMimeType}
         captureInfo={captureInfo}
         surfaceColor={surfaceColor}

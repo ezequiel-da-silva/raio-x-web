@@ -182,7 +182,7 @@ export function UrlInputBar({
             <button
               type="submit"
               disabled={isLoading}
-              className="inline-flex min-w-0 flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl bg-indigo-500 px-3 sm:px-5 py-2.5 text-sm font-semibold text-white shadow-sm shadow-indigo-500/30 transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+              className="inline-flex min-w-0 flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl bg-indigo-500 px-3 sm:px-5 py-2.5 text-sm font-semibold text-white shadow-sm shadow-indigo-500/30 transition hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
             >
               {isLoading ? (
                 <>

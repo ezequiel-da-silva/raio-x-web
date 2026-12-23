@@ -5,6 +5,7 @@ import type {
   WireframeBlock,
 } from "@/lib/ai/schema";
 import { injectLogoUrl } from "@/lib/ai/postprocess";
+import type { CaptureTile } from "@/lib/capture/tiles";
 import type { DeterministicAnalysis } from "@/lib/analyzer/deterministic";
 import type { CaptureInfo, ExtractedSection, PageAssets } from "@/lib/scraper/browser";
 import { REDESIGN_PART_LIMITS } from "@/lib/redesign/limits";
@@ -17,7 +18,8 @@ const BLOCKS_PER_PART = 2;
 export interface RedesignSource {
   url: string;
   title: string;
-  fullPageScreenshot?: string;
+  /** Vazio quando só a primeira tela foi capturada. */
+  tiles: CaptureTile[];
   assets?: PageAssets;
   captureInfo?: CaptureInfo;
   deterministic?: DeterministicAnalysis | null;
@@ -108,9 +110,9 @@ function findBlockSections(
   sections: ExtractedSection[]
 ): ExtractedSection[] {
   const own = sections.find((section) => section.index === block.dom_section_index);
-  if (own) return [own];
-  if (!band) return [];
   return sections.filter((section) => {
+    if (section === own) return true;
+    if (!band) return false;
     const center = section.topPct + section.heightPct / 2;
     return center >= band.topPct && center <= band.topPct + band.heightPct;
   });
@@ -131,7 +133,7 @@ export function buildPartRequest(
   const { bands: allBands } = resolveBlockBands(
     blocks,
     sections,
-    source.captureInfo?.isPartialCapture ?? !source.fullPageScreenshot
+    source.captureInfo?.isPartialCapture ?? source.tiles.length === 0
   );
   const firstBlock = part.block_indexes[0];
   const lastBlock = part.block_indexes[part.block_indexes.length - 1];
@@ -181,7 +183,7 @@ export function buildPartRequest(
         return {
           label: block.label.slice(0, shortText),
           purpose: block.purpose.slice(0, longText),
-          is_captured: Boolean(source.fullPageScreenshot && allBands[index]),
+          is_captured: Boolean(source.tiles.length > 0 && allBands[index]),
           images,
         };
       }),

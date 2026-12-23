@@ -5,6 +5,7 @@ import type {
   ExtractedSection,
   PageAssets,
 } from "@/lib/scraper/browser";
+import { getActionText } from "@/lib/ai/actions";
 import { LOGO_PLACEHOLDER, measureTextContrasts } from "@/lib/ai/postprocess";
 import type { AnalysisResult, RedesignPartRequest } from "@/lib/ai/schema";
 
@@ -23,7 +24,7 @@ Diretrizes por seção:
    - consistency_score: nota inteira de 0 a 100 baseada na coesão de paleta, tipografia, espaçamento e hierarquia visual.
    - consistency_summary: resumo objetivo (2 a 3 frases) explicando os pontos fortes e inconsistências detectadas.
    - score_reasons: array curto (2 a 4 itens) explicando objetivamente o que puxou a nota para cima e o que puxou para baixo.
-   - improvement_actions: array com 2 a 3 ajustes práticos e acionáveis para elevar a consistência visual.
+   - improvement_actions: array com 2 a 3 ajustes práticos e acionáveis para elevar a consistência visual, cada um com text (o ajuste) e section_index (índice 0-based do bloco em wireframe_blocks onde o elemento citado está; omita se valer para a página toda).
    - palette: retorne códigos hexadecimais válidos (#RRGGBB) realmente presentes na página, seguindo rigorosamente o papel semântico de cada token:
      * primary: cor principal de marca e CTA primário.
      * secondary: cor de apoio estrutural (ex: botões secundários, cards de suporte ou tom complementar da marca).
@@ -42,7 +43,7 @@ Diretrizes por seção:
    - scores: notas inteiras de 0 a 100 para hierarchy (hierarquia visual), contrast (contraste e legibilidade) e clarity (clareza da proposta de valor e CTA).
    - score_details: para cada um dos 3 critérios (hierarchy, contrast, clarity), retorne reason (1 frase curta explicando o porquê da nota) e action (1 frase curta explicando como melhorar).
    - EVIDÊNCIA OBRIGATÓRIA: cada action, quick_win e improvement_action deve citar um elemento ou texto visível na captura e uma mudança concreta (o que mudar e para quê). NUNCA escreva ações do tipo "Manter..." e NUNCA afirme algo que a captura não comprova (velocidade de carregamento, foco por teclado, responsividade, comportamento de hover). Se não houver melhoria real para um critério, omita o campo action. Sobre contraste, use os valores de "CONTRASTES MEDIDOS" e não critique nem peça AAA para pares que já passam em AA.
-   - quick_wins: no máximo 3 ações práticas e de alto impacto que podem ser aplicadas rapidamente.
+   - quick_wins: no máximo 3 ações práticas e de alto impacto que podem ser aplicadas rapidamente, cada uma com text (a ação) e section_index (índice 0-based do bloco em wireframe_blocks onde o elemento citado está; omita se valer para a página toda).
    - microcopy_suggestions: de 3 a 5 sugestões concretas (menos apenas se não houver textos suficientes) comparando textos reais extraídos do site (current) com versões mais claras e orientadas a conversão (suggested), o motivo (reason), além de section_id (id exato do bloco correspondente em wireframe_blocks) e section_index (índice 0-based desse bloco em wireframe_blocks).
 
 5. redesign_hero:
@@ -70,8 +71,8 @@ export interface BuildUserPromptInput {
   title: string;
   deterministic: DeterministicAnalysis;
   domTree: DomNodeSummary[];
-  hasFullPageScreenshot?: boolean;
-  pageSectionCount?: number;
+  /** Quantidade de faixas da página inteira; 0 quando só a primeira tela foi capturada. */
+  tileCount?: number;
   pageAssets?: PageAssets;
   domSections?: ExtractedSection[];
   captureInfo?: CaptureInfo;
@@ -148,18 +149,18 @@ function formatPageAssetsForPrompt(pageAssets?: PageAssets): string[] {
 
 function selectDomSample(
   domTree: DomNodeSummary[],
-  hasFullPageScreenshot?: boolean
+  isFullPage: boolean
 ): DomNodeSummary[] {
-  if (!hasFullPageScreenshot) {
+  if (!isFullPage) {
     return domTree.slice(0, 75);
   }
 
   const aboveFold = domTree.filter((node) => node.boundingBox.y <= 900).slice(0, 40);
   const belowFoldPool = domTree
-    .filter((node) => node.boundingBox.y > 900 && node.boundingBox.y <= 6000)
+    .filter((node) => node.boundingBox.y > 900)
     .sort((a, b) => a.boundingBox.y - b.boundingBox.y);
 
-  const maxBelow = 55;
+  const maxBelow = 70;
   let belowFold: DomNodeSummary[];
   if (belowFoldPool.length <= maxBelow) {
     belowFold = belowFoldPool;
@@ -182,8 +183,7 @@ export function buildUserPrompt({
   title,
   deterministic,
   domTree,
-  hasFullPageScreenshot,
-  pageSectionCount = 0,
+  tileCount = 0,
   pageAssets,
   domSections,
   captureInfo,
@@ -199,7 +199,7 @@ export function buildUserPrompt({
     ].join("\n");
   }
 
-  const sampledNodes = selectDomSample(domTree, hasFullPageScreenshot);
+  const sampledNodes = selectDomSample(domTree, tileCount > 0);
   const compactDom = sampledNodes.map((node) => ({
     tag: node.tag,
     text: node.text,
@@ -219,11 +219,10 @@ export function buildUserPrompt({
     },
   }));
 
-  const headerInstructions = hasFullPageScreenshot
+  const headerInstructions = tileCount > 0
     ? [
-        pageSectionCount > 0
-          ? `Analise o site abaixo usando as ${pageSectionCount} FAIXAS VERTICAIS SEQUENCIAIS anexadas (Seção 1 até Seção ${pageSectionCount}, cada uma com até 1440×1200px, a partir do topo) e os dados técnicos extraídos:`
-          : `Analise o site abaixo usando as DUAS imagens anexadas (Above the Fold 1440×900 + Página Completa com scroll) e os dados técnicos extraídos:`,
+        `Analise o site abaixo usando as ${tileCount} FAIXAS VERTICAIS SEQUENCIAIS anexadas (Faixa 1 até Faixa ${tileCount}, de cima para baixo) e os dados técnicos extraídos:`,
+        `ATENÇÃO: faixa NÃO é seção. O corte entre faixas é por altura e pode passar no meio de uma seção; uma faixa pode ter várias seções.`,
         `REGRAS IMPORTANTES PARA O MODO COMPLETO (mode === "full"):`,
         `* Percorra TODAS as seções recebidas em ordem vertical, sem omitir blocos intermediários.`,
         `* O campo wireframe_blocks deve mapear a arquitetura completa de todas as seções visíveis nas faixas recebidas (incluindo prova social, recursos, diferenciais, preços/FAQ se existirem e rodapé).`,
@@ -268,9 +267,9 @@ Responda SEMPRE em Português do Brasil (pt-BR), em JSON estritamente aderente a
 
 Diretrizes:
 1. metadata: detected_niche preciso, page_type ("homepage" | "landing_page" | "product_page" | "other") e design_tone.
-2. visual_dna: consistency_score (0–100), consistency_summary (2–3 frases), score_reasons (2–4 motivos curtos explicando o que puxou a nota para cima/baixo), improvement_actions (2–3 ajustes práticos para elevar a consistência), palette semântica real (primary, secondary, surface, text, accent), tailwind_config_snippet (multi-linha com colors, fontFamily sans/mono e borderRadius sm/md/lg/full) e css_variables_snippet (:root multi-linha com cores, --font-sans/--font-mono e --radius-sm/md/lg).
-3. wireframe_blocks: liste de 5 a 8 blocos estruturais em ordem vertical cobrindo TODAS as seções recebidas. Em cada bloco, informe dom_section_index com o indice da seção correspondente em "SEÇÕES DO DOM", comparando título e posição (nunca apenas a ordem). Omita o campo se o bloco estiver fora da captura ou não corresponder a nenhuma seção.
-4. ux_audit: scores inteiros 0–100 (hierarchy, contrast, clarity), score_details com reason (porquê da nota) e action (como melhorar) para hierarchy, contrast e clarity, até 3 quick_wins e de 3 a 5 microcopy_suggestions (menos apenas se não houver textos suficientes) com textos reais da página + section_id (id exato de wireframe_blocks) e section_index (índice 0-based em wireframe_blocks). EVIDÊNCIA OBRIGATÓRIA: cada action, quick_win e improvement_action deve citar um elemento ou texto visível na captura e uma mudança concreta (o que mudar e para quê). NUNCA escreva ações do tipo "Manter..." e NUNCA afirme algo que a captura não comprova (velocidade de carregamento, foco por teclado, responsividade, comportamento de hover). Se não houver melhoria real para um critério, omita o campo action. Sobre contraste, use os valores de "CONTRASTES MEDIDOS" e não critique nem peça AAA para pares que já passam em AA.
+2. visual_dna: consistency_score (0–100), consistency_summary (2–3 frases), score_reasons (2–4 motivos curtos explicando o que puxou a nota para cima/baixo), improvement_actions (2–3 ajustes práticos para elevar a consistência, cada um com text e section_index), palette semântica real (primary, secondary, surface, text, accent), tailwind_config_snippet (multi-linha com colors, fontFamily sans/mono e borderRadius sm/md/lg/full) e css_variables_snippet (:root multi-linha com cores, --font-sans/--font-mono e --radius-sm/md/lg).
+3. wireframe_blocks: liste de 5 a 12 blocos estruturais em ordem vertical, um por seção, cobrindo a página do topo ao fim da última faixa, sem pular nenhuma. Só se houver mais de 12 seções, reúna vizinhas parecidas em um bloco. Em cada bloco, informe dom_section_index com o indice da seção correspondente em "SEÇÕES DO DOM", comparando título e posição (nunca apenas a ordem). Omita o campo se o bloco estiver fora da captura ou não corresponder a nenhuma seção. Informe SEMPRE visual_range com o início e o fim do bloco vistos nas imagens: start_tile e end_tile são os números das faixas (1 = primeira) e start_y e end_y são posições de 0 (topo da faixa) a 1000 (base da faixa). O bloco começa e termina no limite visual da seção (mudança de fundo ou espaço vazio), incluindo título e todo o conteúdo dela, e pode atravessar faixas. Omita visual_range só se o bloco estiver fora da captura.
+4. ux_audit: scores inteiros 0–100 (hierarchy, contrast, clarity), score_details com reason (porquê da nota) e action (como melhorar) para hierarchy, contrast e clarity, até 3 quick_wins (cada um com text e section_index) e de 3 a 5 microcopy_suggestions (menos apenas se não houver textos suficientes) com textos reais da página + section_id (id exato de wireframe_blocks) e section_index (índice 0-based em wireframe_blocks). Em quick_wins e improvement_actions, section_index aponta para o bloco onde o elemento citado está; omita-o se a ação valer para a página toda. EVIDÊNCIA OBRIGATÓRIA: cada action, quick_win e improvement_action deve citar um elemento ou texto visível na captura e uma mudança concreta (o que mudar e para quê). NUNCA escreva ações do tipo "Manter..." e NUNCA afirme algo que a captura não comprova (velocidade de carregamento, foco por teclado, responsividade, comportamento de hover). Se não houver melhoria real para um critério, omita o campo action. Sobre contraste, use os valores de "CONTRASTES MEDIDOS" e não critique nem peça AAA para pares que já passam em AA.
 5. redesign_hero.design_rationale: explique em 3 a 5 frases, cobrindo a página inteira (hero, seções intermediárias e fechamento) e não só a Hero, quais problemas do original devem ser resolvidos no redesign completo e por que melhoram conversão e UX.`;
 
 export const REDESIGN_PART_SYSTEM_PROMPT = `Você é um Especialista Sênior em UI/UX e Engenharia Front-end especialista em Tailwind CSS.
@@ -390,8 +389,13 @@ export function buildBlueprintUserPrompt(
     },
     fontes_detectadas: ref.deterministic?.fonts?.slice(0, 5) ?? [],
     border_radii_detectados: ref.deterministic?.borderRadii?.slice(0, 6) ?? [],
-    wireframe_blocks: ref.result.wireframe_blocks,
-    ux_audit: ref.result.ux_audit,
+    wireframe_blocks: ref.result.wireframe_blocks.map(
+      ({ id, label, purpose, relative_height }) => ({ id, label, purpose, relative_height })
+    ),
+    ux_audit: {
+      ...ref.result.ux_audit,
+      quick_wins: ref.result.ux_audit.quick_wins.map(getActionText),
+    },
   });
 
   return [

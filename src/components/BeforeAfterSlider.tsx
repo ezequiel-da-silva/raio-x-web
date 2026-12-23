@@ -3,15 +3,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Columns2,
-  Hand,
   Info,
   Monitor,
   MoveHorizontal,
   SlidersHorizontal,
   Smartphone,
 } from "lucide-react";
+import { getTilesHeight, type CaptureTile } from "@/lib/capture/tiles";
 import type { CaptureInfo } from "@/lib/scraper/browser";
-import { VisionFilterDefs, VisionModeSelect } from "@/components/VisionSimulator";
+import { CaptureImage } from "@/components/CaptureImage";
+import { SimulationMenu } from "@/components/SimulationMenu";
+import { VisionFilterDefs } from "@/components/VisionSimulator";
 import {
   VISION_MATRICES,
   getVisionFilter,
@@ -20,8 +22,8 @@ import {
 
 interface BeforeAfterSliderProps {
   originalScreenshotBase64: string;
-  fullPageScreenshotBase64?: string | null;
-  mobileScreenshotBase64?: string | null;
+  captureTiles?: CaptureTile[];
+  mobileTiles?: CaptureTile[];
   originalScreenshotMimeType?: string;
   captureInfo?: CaptureInfo;
   surfaceColor?: string;
@@ -81,36 +83,46 @@ const VISION_IFRAME_SCRIPT = `<script>
     </script>`;
 
 const THUMB_ZONES = [
-  { label: "Difícil", height: "25%", band: "bg-rose-500/15", text: "text-rose-200" },
-  { label: "Médio", height: "30%", band: "bg-amber-400/15", text: "text-amber-200" },
-  { label: "Fácil", height: "45%", band: "bg-emerald-500/15", text: "text-emerald-200" },
+  { label: "Difícil", height: "25%", grow: 25, band: "bg-rose-500/15", text: "text-rose-200" },
+  { label: "Médio", height: "30%", grow: 30, band: "bg-amber-400/15", text: "text-amber-200" },
+  { label: "Fácil", height: "45%", grow: 45, band: "bg-emerald-500/15", text: "text-emerald-200" },
 ];
 
 /** Zonas de alcance do polegar (uma mão), fixas sobre a área visível do celular. */
 function ThumbZoneOverlay() {
   return (
-    <div className="pointer-events-none absolute inset-0 z-20">
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20">
       {THUMB_ZONES.map((zone) => (
-        <div
-          key={zone.label}
-          style={{ height: zone.height }}
-          className={`relative w-full ${zone.band}`}
-        >
-          <span
-            className={`absolute right-2 top-2 rounded-md bg-zinc-950/80 px-1.5 py-0.5 text-xs font-medium ${zone.text}`}
-          >
-            {zone.label}
-          </span>
-        </div>
+        <div key={zone.label} style={{ height: zone.height }} className={`w-full ${zone.band}`} />
       ))}
     </div>
   );
 }
 
+/** Legenda ao lado do celular, para não cobrir a tela. `mb` desconta a borda da moldura. */
+function ThumbZoneLegend() {
+  return (
+    <ul
+      aria-label="Alcance do polegar, de cima para baixo"
+      className="mb-[6px] flex h-[680px] w-6 shrink-0 flex-col gap-1 self-end"
+    >
+      {THUMB_ZONES.map((zone) => (
+        <li
+          key={zone.label}
+          style={{ flexGrow: zone.grow }}
+          className={`flex basis-0 items-center justify-center rounded-md text-xs font-medium [writing-mode:vertical-rl] ${zone.band} ${zone.text}`}
+        >
+          {zone.label}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function BeforeAfterSlider({
   originalScreenshotBase64,
-  fullPageScreenshotBase64,
-  mobileScreenshotBase64,
+  captureTiles = [],
+  mobileTiles = [],
   originalScreenshotMimeType = "image/jpeg",
   captureInfo,
   surfaceColor,
@@ -154,8 +166,8 @@ export function BeforeAfterSlider({
     sendVisionMode(mobileIframeRef.current);
   }, [sendVisionMode]);
 
-  const isScrollMode = Boolean(fullPageScreenshotBase64);
-  const hasRealMobileScreenshot = Boolean(mobileScreenshotBase64);
+  const isScrollMode = captureTiles.length > 0;
+  const hasRealMobileScreenshot = mobileTiles.length > 0;
   const canToggleLayout =
     (deviceView === "desktop" && isScrollMode) ||
     (deviceView === "mobile" && (isScrollMode || hasRealMobileScreenshot));
@@ -346,19 +358,36 @@ export function BeforeAfterSlider({
     [isDragging]
   );
 
-  const scaledHeightPx = Math.round(virtualHeight * scale);
-  const desktopOriginalSrc =
-    isScrollMode && fullPageScreenshotBase64
-      ? `data:image/jpeg;base64,${fullPageScreenshotBase64}`
-      : `data:${originalScreenshotMimeType};base64,${originalScreenshotBase64}`;
-
-  const mobileOriginalSrc = mobileScreenshotBase64
-    ? `data:image/jpeg;base64,${mobileScreenshotBase64}`
-    : desktopOriginalSrc;
+  // A Cortina vai até o fim da mais longa: o original costuma ser mais alto que o redesign
+  const scaledHeightPx = Math.round(
+    Math.max(virtualHeight, getTilesHeight(captureTiles)) * scale
+  );
+  const originalSrc = `data:${originalScreenshotMimeType};base64,${originalScreenshotBase64}`;
 
   const isMobileFallback = deviceView === "mobile" && !hasRealMobileScreenshot;
   const leftBadgeLabel = isMobileFallback ? "Original (Desktop)" : "Antes · Original";
   const rightBadgeLabel = isMobileFallback ? "Redesign (Mobile)" : "Depois · Redesign IA";
+
+  const mobileOriginal =
+    hasRealMobileScreenshot || isScrollMode ? (
+      <CaptureImage
+        tiles={hasRealMobileScreenshot ? mobileTiles : captureTiles}
+        tileWidth={hasRealMobileScreenshot ? MOBILE_WIDTH : VIRTUAL_WIDTH}
+        alt={
+          hasRealMobileScreenshot
+            ? "Captura mobile original (390px) do site analisado"
+            : "Captura original desktop (fallback para comparação mobile)"
+        }
+      />
+    ) : (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={originalSrc}
+        alt="Captura original desktop (fallback para comparação mobile)"
+        draggable={false}
+        className="block w-full h-auto"
+      />
+    );
 
   const renderSliderOverlay = (compact: boolean) => (
     <div
@@ -406,7 +435,8 @@ export function BeforeAfterSlider({
             }`}
           >
             <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
-            {leftBadgeLabel}
+            <span className="min-[23.75rem]:hidden md:inline lg:hidden">{isMobileFallback ? "Original" : "Antes"}</span>
+            <span className="hidden min-[23.75rem]:inline md:hidden lg:inline">{leftBadgeLabel}</span>
           </span>
 
           <span
@@ -415,7 +445,8 @@ export function BeforeAfterSlider({
             }`}
           >
             <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" />
-            {rightBadgeLabel}
+            <span className="min-[23.75rem]:hidden md:inline lg:hidden">{isMobileFallback ? "Redesign" : "Depois"}</span>
+            <span className="hidden min-[23.75rem]:inline md:hidden lg:inline">{rightBadgeLabel}</span>
           </span>
         </div>
 
@@ -484,29 +515,18 @@ export function BeforeAfterSlider({
             </div>
           )}
 
-          {deviceView === "mobile" && (
-            <button
-              type="button"
-              aria-pressed={showThumbZone}
-              onClick={() => setShowThumbZone((v) => !v)}
-              title="Zonas de alcance do polegar com uma mão"
-              className={`min-h-10 md:min-h-0 inline-flex shrink-0 items-center gap-1 rounded-lg border bg-zinc-950 px-2 py-1 text-xs font-medium transition cursor-pointer ${
-                showThumbZone
-                  ? "border-indigo-500 text-indigo-200"
-                  : "border-zinc-800 text-zinc-400 hover:text-zinc-200"
-              }`}
-            >
-              <Hand className="h-3 w-3" />
-              Thumb Zone
-            </button>
-          )}
-
-          <VisionModeSelect mode={visionMode} onChange={setVisionMode} />
+          <SimulationMenu
+            visionMode={visionMode}
+            onVisionModeChange={setVisionMode}
+            thumbZone={
+              deviceView === "mobile"
+                ? { isOn: showThumbZone, onChange: setShowThumbZone }
+                : undefined
+            }
+          />
 
           {!isSideBySide && (
-            <span
-              className="shrink-0 font-mono text-xs text-zinc-400"
-            >
+            <span className="hidden shrink-0 font-mono text-xs text-zinc-400 lg:inline">
               Original {Math.round(position)}% · Redesign {Math.round(100 - position)}%
             </span>
           )}
@@ -524,6 +544,12 @@ export function BeforeAfterSlider({
         </div>
       )}
 
+      {deviceView === "mobile" && captureInfo?.mobileCapturedPct !== undefined && (
+        <p className="text-center text-xs text-amber-200/90">
+          Captura Mobile parcial (~{captureInfo.mobileCapturedPct}% da página)
+        </p>
+      )}
+
       {deviceView === "desktop" && isScrollMode && (
         <p className="text-center font-mono text-xs text-zinc-400">
           {isSideBySide
@@ -535,56 +561,52 @@ export function BeforeAfterSlider({
       {deviceView === "mobile" ? (
         isSideBySide ? (
           /* Modo Lado a Lado Mobile (390px): dois smartphones com scroll independente */
-          <div className="rounded-2xl border border-zinc-800 bg-zinc-950/70 py-6 px-4">
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-950/70 py-6 px-2 sm:px-4">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 justify-items-center">
-              <div className="w-full max-w-[390px] overflow-hidden rounded-[2.25rem] border-[6px] border-zinc-800 bg-zinc-950 shadow-2xl shadow-black/60 ring-1 ring-zinc-700/60">
-                <div className="flex items-center justify-between bg-zinc-900 px-5 py-2 text-xs font-mono text-zinc-400 border-b border-zinc-800">
-                  <span>{leftBadgeLabel}</span>
-                  <span>390px</span>
-                </div>
-                <div className="relative">
-                  <div
-                    style={{ filter: visionFilter }}
-                    className="h-[680px] w-full overflow-y-auto overflow-x-hidden"
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={mobileOriginalSrc}
-                      alt={
-                        hasRealMobileScreenshot
-                          ? "Captura mobile original (390px) do site analisado"
-                          : "Captura original desktop (fallback para comparação mobile)"
-                      }
-                      draggable={false}
-                      className="block w-full h-auto"
-                    />
+              <div className="flex w-full justify-center gap-2">
+                <div className="w-full min-w-0 max-w-[390px] overflow-hidden rounded-[2.25rem] border-[6px] border-zinc-800 bg-zinc-950 shadow-2xl shadow-black/60 ring-1 ring-zinc-700/60">
+                  <div className="flex items-center justify-between bg-zinc-900 px-5 py-2 text-xs font-mono text-zinc-400 border-b border-zinc-800">
+                    <span>{leftBadgeLabel}</span>
+                    <span>390px</span>
                   </div>
-                  {showThumbZone && <ThumbZoneOverlay />}
+                  <div className="relative">
+                    <div
+                      style={{ filter: visionFilter }}
+                      className="h-[680px] w-full overflow-y-auto overflow-x-hidden"
+                    >
+                      {mobileOriginal}
+                    </div>
+                    {showThumbZone && <ThumbZoneOverlay />}
+                  </div>
                 </div>
+                {showThumbZone && <ThumbZoneLegend />}
               </div>
 
-              <div className="w-full max-w-[390px] overflow-hidden rounded-[2.25rem] border-[6px] border-indigo-500/40 bg-zinc-950 shadow-2xl shadow-black/60 ring-1 ring-indigo-500/30">
-                <div className="flex items-center justify-between bg-indigo-950/50 px-5 py-2 text-xs font-mono text-indigo-200 border-b border-indigo-500/20">
-                  <span>{rightBadgeLabel}</span>
-                  <span>390px</span>
-                </div>
-                <div className="relative">
-                  <div
-                    style={{ backgroundColor: safeSurface }}
-                    className="h-[680px] w-full overflow-hidden"
-                  >
-                    <iframe
-                      ref={mobileIframeRef}
-                      title="Prévia Mobile Lado a Lado do Redesign (390px)"
-                      sandbox="allow-scripts"
-                    onLoad={(e) => sendVisionMode(e.currentTarget)}
-                      srcDoc={mobileIframeSrcDoc}
-                      style={{ backgroundColor: safeSurface }}
-                      className="block h-full w-full border-0"
-                    />
+              <div className="flex w-full justify-center gap-2">
+                <div className="w-full min-w-0 max-w-[390px] overflow-hidden rounded-[2.25rem] border-[6px] border-indigo-500/40 bg-zinc-950 shadow-2xl shadow-black/60 ring-1 ring-indigo-500/30">
+                  <div className="flex items-center justify-between bg-indigo-950/50 px-5 py-2 text-xs font-mono text-indigo-200 border-b border-indigo-500/20">
+                    <span>{rightBadgeLabel}</span>
+                    <span>390px</span>
                   </div>
-                  {showThumbZone && <ThumbZoneOverlay />}
+                  <div className="relative">
+                    <div
+                      style={{ backgroundColor: safeSurface }}
+                      className="h-[680px] w-full overflow-hidden"
+                    >
+                      <iframe
+                        ref={mobileIframeRef}
+                        title="Prévia Mobile Lado a Lado do Redesign (390px)"
+                        sandbox="allow-scripts"
+                      onLoad={(e) => sendVisionMode(e.currentTarget)}
+                        srcDoc={mobileIframeSrcDoc}
+                        style={{ backgroundColor: safeSurface }}
+                        className="block h-full w-full border-0"
+                      />
+                    </div>
+                    {showThumbZone && <ThumbZoneOverlay />}
+                  </div>
                 </div>
+                {showThumbZone && <ThumbZoneLegend />}
               </div>
             </div>
             <p className="mt-4 text-center font-mono text-xs text-zinc-400">
@@ -593,71 +615,64 @@ export function BeforeAfterSlider({
           </div>
         ) : (
           /* Moldura Smartphone 390px centralizada com Cortina + scroll proporcional sincronizado */
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-950/70 py-6 px-4">
-            <div className="w-full max-w-[390px] overflow-hidden rounded-[2.25rem] border-[6px] border-zinc-800 bg-zinc-950 shadow-2xl shadow-black/60 ring-1 ring-zinc-700/60">
-              {/* Barra superior estilo smartphone */}
-              <div className="flex items-center justify-between bg-zinc-900 px-5 py-2 text-xs font-mono text-zinc-400 border-b border-zinc-800">
-                <span>9:41</span>
-                <span className="h-3.5 w-16 rounded-full bg-zinc-950 border border-zinc-800" />
-                <span>390px</span>
-              </div>
-
-              {/* Área visível do smartphone com scroll proporcional sincronizado */}
-              <div
-                ref={containerRef}
-                onPointerDown={handlePointerDown}
-                onPointerMove={handlePointerMove}
-                onPointerUp={handlePointerUp}
-                onPointerCancel={() => setIsDragging(false)}
-                className="relative h-[680px] w-full overflow-hidden select-none"
-              >
-                {/* Camada base (Direita / Depois): Redesign IA 390px sincronizado proporcionalmente */}
-                <div
-                  style={{ backgroundColor: safeSurface }}
-                  className="absolute inset-0 overflow-hidden pointer-events-none"
-                >
-                  <iframe
-                    ref={mobileIframeRef}
-                    title="Prévia Mobile do Redesign (390px)"
-                    sandbox="allow-scripts"
-                    onLoad={(e) => {
-                      sendVisionMode(e.currentTarget);
-                      syncMobileScroll(scrollFrameRef.current);
-                    }}
-                    srcDoc={mobileIframeSrcDoc}
-                    style={{ backgroundColor: safeSurface }}
-                    className="block h-full w-full border-0"
-                  />
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-950/70 py-6 px-2 sm:px-4">
+            <div className="flex w-full justify-center gap-2">
+              <div className="w-full min-w-0 max-w-[390px] overflow-hidden rounded-[2.25rem] border-[6px] border-zinc-800 bg-zinc-950 shadow-2xl shadow-black/60 ring-1 ring-zinc-700/60">
+                {/* Barra superior estilo smartphone */}
+                <div className="flex items-center justify-between bg-zinc-900 px-5 py-2 text-xs font-mono text-zinc-400 border-b border-zinc-800">
+                  <span>9:41</span>
+                  <span className="h-3.5 w-16 rounded-full bg-zinc-950 border border-zinc-800" />
+                  <span>390px</span>
                 </div>
 
-                {/* Camada superior rolável (Esquerda / Antes): captura real em altura natural + driver de scroll */}
+                {/* Área visível do smartphone com scroll proporcional sincronizado */}
                 <div
-                  ref={scrollFrameRef}
-                  onScroll={(e) => syncMobileScroll(e.currentTarget)}
-                  style={{ filter: visionFilter }}
-                  className="absolute inset-0 z-10 overflow-y-auto overflow-x-hidden"
+                  ref={containerRef}
+                  onPointerDown={handlePointerDown}
+                  onPointerMove={handlePointerMove}
+                  onPointerUp={handlePointerUp}
+                  onPointerCancel={() => setIsDragging(false)}
+                  className="relative h-[680px] w-full overflow-hidden select-none"
                 >
+                  {/* Camada base (Direita / Depois): Redesign IA 390px sincronizado proporcionalmente */}
                   <div
-                    className="w-full pointer-events-none"
-                    style={{ clipPath: `inset(0 ${100 - position}% 0 0)` }}
+                    style={{ backgroundColor: safeSurface }}
+                    className="absolute inset-0 overflow-hidden pointer-events-none"
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={mobileOriginalSrc}
-                      alt={
-                        hasRealMobileScreenshot
-                          ? "Captura mobile original (390px) do site analisado"
-                          : "Captura original desktop (fallback para comparação mobile)"
-                      }
-                      draggable={false}
-                      className="block w-full h-auto"
+                    <iframe
+                      ref={mobileIframeRef}
+                      title="Prévia Mobile do Redesign (390px)"
+                      sandbox="allow-scripts"
+                      onLoad={(e) => {
+                        sendVisionMode(e.currentTarget);
+                        syncMobileScroll(scrollFrameRef.current);
+                      }}
+                      srcDoc={mobileIframeSrcDoc}
+                      style={{ backgroundColor: safeSurface }}
+                      className="block h-full w-full border-0"
                     />
                   </div>
-                </div>
 
-                {showThumbZone && <ThumbZoneOverlay />}
-                {renderSliderOverlay(true)}
+                  {/* Camada superior rolável (Esquerda / Antes): captura real em altura natural + driver de scroll */}
+                  <div
+                    ref={scrollFrameRef}
+                    onScroll={(e) => syncMobileScroll(e.currentTarget)}
+                    style={{ filter: visionFilter }}
+                    className="absolute inset-0 z-10 overflow-y-auto overflow-x-hidden"
+                  >
+                    <div
+                      className="w-full pointer-events-none"
+                      style={{ clipPath: `inset(0 ${100 - position}% 0 0)` }}
+                    >
+                      {mobileOriginal}
+                    </div>
+                  </div>
+
+                  {showThumbZone && <ThumbZoneOverlay />}
+                  {renderSliderOverlay(true)}
+                </div>
               </div>
+              {showThumbZone && <ThumbZoneLegend />}
             </div>
             <p className="mt-3 text-center font-mono text-xs text-zinc-400">
               {hasRealMobileScreenshot
@@ -678,12 +693,10 @@ export function BeforeAfterSlider({
               style={{ filter: visionFilter }}
               className="max-h-[680px] w-full overflow-y-auto overflow-x-hidden"
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={desktopOriginalSrc}
+              <CaptureImage
+                tiles={captureTiles}
+                tileWidth={VIRTUAL_WIDTH}
                 alt="Captura original completa do site analisado"
-                draggable={false}
-                className="block w-full h-auto"
               />
             </div>
           </div>
@@ -772,17 +785,21 @@ export function BeforeAfterSlider({
                   filter: visionFilter,
                 }}
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={desktopOriginalSrc}
-                  alt="Captura original do site analisado"
-                  draggable={false}
-                  className={
-                    isScrollMode
-                      ? "block h-auto w-full"
-                      : "h-full w-full object-cover object-top"
-                  }
-                />
+                {isScrollMode ? (
+                  <CaptureImage
+                    tiles={captureTiles}
+                    tileWidth={VIRTUAL_WIDTH}
+                    alt="Captura original do site analisado"
+                  />
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={originalSrc}
+                    alt="Captura original do site analisado"
+                    draggable={false}
+                    className="h-full w-full object-cover object-top"
+                  />
+                )}
               </div>
             </div>
           </div>
