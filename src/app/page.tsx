@@ -60,11 +60,11 @@ interface ScreenshotPayload {
   };
 }
 
-const TABS: { id: TabId; label: string; icon: typeof Palette }[] = [
-  { id: "redesign", label: "Redesign", icon: Wand2 },
-  { id: "visual_dna", label: "DNA Visual", icon: Palette },
-  { id: "wireframe", label: "Wireframe", icon: LayoutTemplate },
-  { id: "ux_audit", label: "Auditoria UX", icon: Activity },
+const TABS: { id: TabId; label: string; shortLabel: string; icon: typeof Palette }[] = [
+  { id: "redesign", label: "Redesign", shortLabel: "Redesign", icon: Wand2 },
+  { id: "visual_dna", label: "DNA Visual", shortLabel: "DNA", icon: Palette },
+  { id: "wireframe", label: "Wireframe", shortLabel: "Wireframe", icon: LayoutTemplate },
+  { id: "ux_audit", label: "Auditoria UX", shortLabel: "Auditoria", icon: Activity },
 ];
 
 const UNDO_NOTICE_MS = 8_000;
@@ -204,16 +204,28 @@ export default function HomePage() {
 
   // Incrementa a cada resultado pronto, para rolar até as abas depois da renderização
   const [resultsReadyCount, setResultsReadyCount] = useState(0);
-  const tabsRef = useRef<HTMLDivElement | null>(null);
+  const resultsRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (resultsReadyCount === 0) return;
     const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    tabsRef.current?.scrollIntoView({
+    resultsRef.current?.scrollIntoView({
       behavior: prefersReducedMotion ? "auto" : "smooth",
       block: "start",
     });
   }, [resultsReadyCount]);
+
+  const selectTab = useCallback((id: TabId) => {
+    const results = resultsRef.current;
+    // Com as abas fixas, a nova aba começa do início em vez de herdar a rolagem da anterior
+    if (results) {
+      const stickyTop = parseFloat(getComputedStyle(results).scrollMarginTop);
+      if (results.getBoundingClientRect().top < stickyTop) {
+        results.scrollIntoView({ behavior: "instant", block: "start" });
+      }
+    }
+    setActiveTab(id);
+  }, []);
 
   const [undoNotice, setUndoNotice] = useState<UndoNotice | null>(null);
 
@@ -947,93 +959,97 @@ export default function HomePage() {
               </div>
             )}
 
-            {/* Barra de 4 abas */}
-            <div
-              ref={tabsRef}
-              role="tablist"
-              aria-label="Resultados da análise"
-              className="scroll-mt-20 grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-1.5"
-            >
-              {TABS.map((tab) => {
-                const Icon = tab.icon;
-                const isActive = activeTab === tab.id;
-                const tabLabel =
-                  tab.id === "redesign" && screenshotData?.fullPageScreenshot
-                    ? "Redesign Completo"
-                    : tab.label;
-                return (
-                  <button
-                    key={tab.id}
-                    role="tab"
-                    type="button"
-                    aria-selected={isActive}
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`flex items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-medium transition-all cursor-pointer ${
-                      isActive
-                        ? "bg-indigo-500 text-white shadow-sm shadow-indigo-500/30"
-                        : "text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100"
-                    }`}
-                  >
-                    <Icon className="h-4 w-4 shrink-0" />
-                    <span>{tabLabel}</span>
-                  </button>
-                );
-              })}
-            </div>
+            {/* Sem overflow-hidden aqui: as abas são sticky dentro deste contêiner */}
+            <div ref={resultsRef} className="scroll-mt-[4.5rem] space-y-6">
+              {/* Barra de 4 abas */}
+              <div
+                role="tablist"
+                aria-label="Resultados da análise"
+                className="sticky top-[4.5rem] z-[35] grid grid-cols-4 gap-1 sm:gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/95 p-1.5 backdrop-blur-md"
+              >
+                {TABS.map((tab) => {
+                  const Icon = tab.icon;
+                  const isActive = activeTab === tab.id;
+                  const tabLabel =
+                    tab.id === "redesign" && screenshotData?.fullPageScreenshot
+                      ? "Redesign Completo"
+                      : tab.label;
+                  return (
+                    <button
+                      key={tab.id}
+                      role="tab"
+                      type="button"
+                      aria-selected={isActive}
+                      aria-label={tabLabel}
+                      onClick={() => selectTab(tab.id)}
+                      className={`flex min-w-0 flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 rounded-xl px-1 sm:px-2 lg:px-3.5 py-1.5 sm:py-2.5 text-xs sm:text-sm font-medium transition-all cursor-pointer ${
+                        isActive
+                          ? "bg-indigo-500 text-white shadow-sm shadow-indigo-500/30"
+                          : "text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100"
+                      }`}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      <span className="sm:hidden">{tab.shortLabel}</span>
+                      <span className="hidden sm:inline">{tabLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
-            {/* Conteúdo da aba ativa */}
-            <div role="tabpanel">
-              {activeTab === "visual_dna" && (
-                <VisualDnaTab
-                  visualDna={aiResult?.visual_dna}
-                  deterministic={deterministic}
-                  isAiLoading={isLoading}
-                />
-              )}
-              {activeTab === "wireframe" && (
-                <WireframeTab
-                  blocks={aiResult?.wireframe_blocks}
-                  metadata={aiResult?.metadata}
-                  screenshotBase64={screenshotData?.screenshot}
-                  fullPageScreenshotBase64={screenshotData?.fullPageScreenshot}
-                  screenshotMimeType={screenshotData?.mimeType}
-                  domSections={screenshotData?.assets?.sections}
-                  captureInfo={screenshotData?.captureInfo}
-                  initialFocusedIndex={focusedWireframeIndex}
-                  onConsumeFocus={handleConsumeWireframeFocus}
-                  isAiLoading={isLoading}
-                />
-              )}
-              {activeTab === "ux_audit" && (
-                <UxAuditTab
-                  uxAudit={aiResult?.ux_audit}
-                  accessibility={screenshotData?.accessibility}
-                  wireframeBlocks={aiResult?.wireframe_blocks}
-                  onFocusWireframeSection={handleFocusWireframeSection}
-                  isAiLoading={isLoading}
-                />
-              )}
-              {activeTab === "redesign" && (
-                <RedesignTab
-                  screenshotBase64={screenshotData?.screenshot}
-                  fullPageScreenshotBase64={screenshotData?.fullPageScreenshot}
-                  mobileScreenshotBase64={screenshotData?.mobileScreenshot}
-                  screenshotMimeType={screenshotData?.mimeType}
-                  captureInfo={screenshotData?.captureInfo}
-                  surfaceColor={aiResult?.visual_dna.palette.surface}
-                  redesignHero={aiResult?.redesign_hero}
-                  isAiLoading={isLoading}
-                  partialError={errorMessage}
-                  onRetryRedesign={
-                    screenshotData?.finalUrl?.startsWith("http")
-                      ? () =>
-                          handleAnalyze(screenshotData.finalUrl, {
-                            reuseScrape: true,
-                          })
-                      : undefined
-                  }
-                />
-              )}
+              {/* Conteúdo da aba ativa */}
+              <div role="tabpanel">
+                {activeTab === "visual_dna" && (
+                  <VisualDnaTab
+                    visualDna={aiResult?.visual_dna}
+                    deterministic={deterministic}
+                    isAiLoading={isLoading}
+                  />
+                )}
+                {activeTab === "wireframe" && (
+                  <WireframeTab
+                    blocks={aiResult?.wireframe_blocks}
+                    metadata={aiResult?.metadata}
+                    screenshotBase64={screenshotData?.screenshot}
+                    fullPageScreenshotBase64={screenshotData?.fullPageScreenshot}
+                    screenshotMimeType={screenshotData?.mimeType}
+                    domSections={screenshotData?.assets?.sections}
+                    captureInfo={screenshotData?.captureInfo}
+                    initialFocusedIndex={focusedWireframeIndex}
+                    onConsumeFocus={handleConsumeWireframeFocus}
+                    isAiLoading={isLoading}
+                  />
+                )}
+                {activeTab === "ux_audit" && (
+                  <UxAuditTab
+                    uxAudit={aiResult?.ux_audit}
+                    accessibility={screenshotData?.accessibility}
+                    wireframeBlocks={aiResult?.wireframe_blocks}
+                    onFocusWireframeSection={handleFocusWireframeSection}
+                    isAiLoading={isLoading}
+                  />
+                )}
+                {activeTab === "redesign" && (
+                  <RedesignTab
+                    screenshotBase64={screenshotData?.screenshot}
+                    fullPageScreenshotBase64={screenshotData?.fullPageScreenshot}
+                    mobileScreenshotBase64={screenshotData?.mobileScreenshot}
+                    screenshotMimeType={screenshotData?.mimeType}
+                    captureInfo={screenshotData?.captureInfo}
+                    surfaceColor={aiResult?.visual_dna.palette.surface}
+                    redesignHero={aiResult?.redesign_hero}
+                    isAiLoading={isLoading}
+                    partialError={errorMessage}
+                    onRetryRedesign={
+                      screenshotData?.finalUrl?.startsWith("http")
+                        ? () =>
+                            handleAnalyze(screenshotData.finalUrl, {
+                              reuseScrape: true,
+                            })
+                        : undefined
+                    }
+                  />
+                )}
+              </div>
             </div>
           </section>
           )

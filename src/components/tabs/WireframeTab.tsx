@@ -597,7 +597,7 @@ export function WireframeTab({
           {isSplit && screenshotBase64 && (
             <div
               ref={captureColumnRef}
-              className="scroll-mt-20 lg:col-span-5 lg:sticky lg:top-20 lg:self-start space-y-2"
+              className="scroll-mt-36 lg:col-span-5 lg:sticky lg:top-36 lg:self-start space-y-2"
             >
               <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400 px-1">
                 <span className="font-semibold text-zinc-200">Versão Atual</span>
@@ -625,7 +625,7 @@ export function WireframeTab({
 
               <div
                 ref={screenshotScrollRef}
-                className="max-h-[calc(100vh-8rem)] overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-950 shadow-lg shadow-black/40"
+                className="max-h-[calc(100vh-12rem)] lg:max-h-[calc(100vh-16rem)] overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-950 shadow-lg shadow-black/40"
               >
                 <div className="relative w-full">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
